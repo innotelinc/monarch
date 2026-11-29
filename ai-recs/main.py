@@ -153,9 +153,11 @@ class Jellyfin:
         self._client = httpx.Client(base_url=JELLYFIN_URL, timeout=30)
 
     def get(self, path: str, **params) -> dict | list:
-        params["api_key"] = _api_key()
+        # Jellyfin 10.11 rejects `?api_key=` outright (401); the token must
+        # travel in the Authorization header. Same fix as health-analytics.
+        headers = {"Authorization": f"MediaBrowser Token={_api_key()}"}
         try:
-            r = self._client.get(path, params=params)
+            r = self._client.get(path, params=params, headers=headers)
             r.raise_for_status()
             return r.json()
         except Exception as exc:  # noqa: BLE001
