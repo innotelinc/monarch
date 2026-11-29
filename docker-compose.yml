@@ -143,7 +143,7 @@ services:
     # (`release-12.4`; its own label reports org.opencontainers.image.version
     # 12.4); set JELLYFIN_IMAGE to move off it deliberately instead of by
     # surprise.
-    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:81c911932b8a2c2b2a591349eaafdc0d15aa5eb49df06334b2970add62cd4918}
+    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:a357636729ea21011e56e2eb6e055b1da2d5b8eced6a4e92432494d85b660c40}
     labels:
       # The digest above is what makes the watch door predictable: Watchtower can
       # only update a container whose reference is a tag it can re-pull, and an
@@ -240,7 +240,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:4b7d2569dcae81bd29c558c2db68f3de46db3422f93f56645b1f4068084e1aa9
+    image: ghcr.io/hotio/sonarr@sha256:897fc0a09c9949438d2763d9ee43ea40b052533f1d515a84101c91e75ed2dd04
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -254,7 +254,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:2d53019fa4a9da7aaff372fa477a666eaecf7a1370b2231ccf1db02b8a0ca305
+    image: ghcr.io/hotio/radarr@sha256:dd6887a0b3b263e2615ab17c748198f5bf36afd7884178a5a6cc3c62ba3e87fa
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -268,7 +268,7 @@ services:
   lidarr:
     <<: *common-keys
     container_name: lidarr
-    image: ghcr.io/hotio/lidarr@sha256:181da2b52a021587d6bde0da60bdafd3f8c25a8e7f80582410645c469bb6e857
+    image: ghcr.io/hotio/lidarr@sha256:ee42b2ea1e4499028300a0d957a0a1bae8e19a5ffe7f788f09448cabf884c426
     ports:
       - 127.0.0.1:8686:8686
     volumes:
@@ -286,7 +286,7 @@ services:
     # which predates current Whisparr. (The original reason was qBittorrent
     # 5.2.x support; qBittorrent was replaced by Transmission on 2026-10-01,
     # but a frozen image is still a reason to stay on v2-develop.)
-    image: ghcr.io/hotio/whisparr@sha256:113cd077e0761a3e732f372f06357c8dc1d332d5b124935bb585b1a8185e2d6b
+    image: ghcr.io/hotio/whisparr@sha256:28f969c1a3818a69151c18b19289ff94bedc64653cd094464bb8b25b937e1b19
     ports:
       - 127.0.0.1:6969:6969
     volumes:
@@ -303,7 +303,7 @@ services:
   prowlarr:
     <<: *common-keys
     container_name: prowlarr
-    image: ghcr.io/hotio/prowlarr@sha256:275c075cf2eb31d97fb1dec650872be0fd0deedd3fd32dd1dc2ee526f53d9225
+    image: ghcr.io/hotio/prowlarr@sha256:d1a74dffb508d82157196df2d6cb177c1dac97fcb6350de11ae2f991d5a5f307
     ports:
       - 127.0.0.1:9696:9696
     volumes:
@@ -316,7 +316,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:7ca6a2f9c891151c2da8fbe37cc0267cdb8bc5907be0ef595ac374d439da1ce8
+    image: ghcr.io/hotio/bazarr@sha256:e4205ddef34ddaae2debe3a7f5eb81472dd7e86e062802474e56ebcafb1996b3
     ports:
       - 127.0.0.1:6767:6767
     volumes:
@@ -430,6 +430,11 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /docker/appdata/transmission:/config
+      # Docker here uses the legacy overlayfs driver: mmap()ing the C++
+      # daemon straight from the image layer fails ("RELRO protection
+      # failed") and the RPC never starts. This hook copies it onto
+      # /config (a real filesystem) and repoints /usr/bin at the copy.
+      - /opt/monarch/transmission-init:/custom-cont-init.d:ro
       # Same mount as every *arr: download-dir is /data/torrents, so the
       # category subfolders (/data/torrents/<type>) are the same path in every
       # container and the *arrs import from a tree outside their libraries.
@@ -721,11 +726,13 @@ services:
   authentik-ldap:
     <<: *common-keys
     container_name: authentik-ldap
-    image: ghcr.io/goauthentik/ldap:2026.8.5
+    image: ghcr.io/goauthentik/ldap:2026.8.6
     environment:
       # The public door: NPM terminates TLS for auth.innotel.us on 443 and fronts
       # the core on :9000. Pinning the name to the edge keeps the outpost off a
       # WAN hairpin and uses the certificate the name is actually issued for.
+      # (Direct http://192.168.1.127:9000 was tried 2026-11-29 and made every bind
+      # take 17s+: it is the embedded-outpost listener, not the core API.)
       AUTHENTIK_HOST: https://${AUTHENTIK_LDAP_AUTHORITY:-auth.innotel.us}
       AUTHENTIK_INSECURE: "false"
       AUTHENTIK_TOKEN: ${AUTHENTIK_LDAP_TOKEN:-ak-ldap-outpost-2026}
