@@ -47,11 +47,11 @@ x-sso-env: &sso-env
   # with --skip-oidc-discovery, so pointing it at the bare base makes every
   # callback die with `oidc: id token issued by a different provider` and the
   # browser gets HTTP 500 on /oauth2/callback (reproduced on v7.8.2).
-  OAUTH2_PROXY_OIDC_ISSUER_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}/application/o/${MONARCH_SSO_APP:-monarch-media}/
-  OAUTH2_PROXY_LOGIN_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}/application/o/authorize/
-  OAUTH2_PROXY_REDEEM_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}/application/o/token/
-  OAUTH2_PROXY_PROFILE_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}/application/o/userinfo/
-  OAUTH2_PROXY_OIDC_JWKS_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}/application/o/${MONARCH_SSO_APP:-monarch-media}/jwks/
+  OAUTH2_PROXY_OIDC_ISSUER_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}/application/o/${MONARCH_SSO_APP:-monarch-media}/
+  OAUTH2_PROXY_LOGIN_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}/application/o/authorize/
+  OAUTH2_PROXY_REDEEM_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}/application/o/token/
+  OAUTH2_PROXY_PROFILE_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}/application/o/userinfo/
+  OAUTH2_PROXY_OIDC_JWKS_URL: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}/application/o/${MONARCH_SSO_APP:-monarch-media}/jwks/
   OAUTH2_PROXY_CLIENT_ID: ${MONARCH_SSO_CLIENT_ID:-monarch-media}
   OAUTH2_PROXY_CLIENT_SECRET: ${MONARCH_SSO_CLIENT_SECRET:-}
   OAUTH2_PROXY_COOKIE_SECRET: ${SSO_COOKIE_SECRET:-}
@@ -863,7 +863,7 @@ services:
       LIVETV_GUIDE_URL: ${LIVETV_GUIDE_URL:-http://iptv:3000/comcast-springfield.xml}
       # Authentik connection (LDAP outpost provisioning + Jellyfin LDAP-Auth
       # plugin wiring). Points at the SHARED Authentik bundled with Cerulean
-      # (auth.cerulean.innotel.us) — there is ONE identity instance for the
+      # (auth.innotel.us) — there is ONE identity instance for the
       # whole ecosystem; this stack does not run its own.
       AUTHENTIK_BASE_URL: ${AUTHENTIK_BASE_URL:-}
       AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:-}
@@ -883,7 +883,7 @@ services:
       # concerned, and a native client signing in over LDAP lands on the same
       # account. MONARCH_SSO_SERVER_BASE_URL is the name the plugin builds its
       # redirect_uri from; every public name has that callback registered.
-      MONARCH_SSO_AUTHENTIK_BASE: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.cerulean.innotel.us}
+      MONARCH_SSO_AUTHENTIK_BASE: ${MONARCH_SSO_AUTHENTIK_BASE:-https://auth.innotel.us}
       MONARCH_SSO_APP: ${MONARCH_SSO_APP:-monarch-media}
       MONARCH_SSO_CLIENT_ID: ${MONARCH_SSO_CLIENT_ID:-monarch-media}
       MONARCH_SSO_CLIENT_SECRET: ${MONARCH_SSO_CLIENT_SECRET:-}

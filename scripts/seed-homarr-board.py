@@ -146,7 +146,7 @@ APPS = {
     "Splash (live)": ("https://media.innotel.us/Branding/Splashscreen", "jellyfin",
                       "Monarch splash - the image every client gets before sign-in"),
     # -- Infrastructure -----------------------------------------------------
-    "Cerulean SSO": ("https://auth.cerulean.innotel.us", "authentik",
+    "Cerulean SSO": ("https://auth.innotel.us", "authentik",
                      "Cerulean - identity provider (Authentik SSO)"),
     "Nginx Proxy": ("https://admin.monarch.innotel.us", "nginx-proxy-manager",
                     "Nginx Proxy Manager - edge admin UI"),
