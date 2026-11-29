@@ -46,7 +46,7 @@ fails. Nothing here is destructive: no container is started, stopped or edited.
 Config (environment, falling back to this repo's .env):
 
     SSO_REQUIRED_GROUP          group that may sign in (default cerulean-platform)
-    MONARCH_SSO_IDP             IdP origin (default https://auth.cerulean.innotel.us)
+    MONARCH_SSO_IDP             IdP origin (default https://auth.innotel.us)
     AUTHENTIK_API_URL           API origin, default the IdP origin
     AUTHENTIK_BOOTSTRAP_TOKEN   Authentik API token (admin). Required.
     MONARCH_SSO_BASE            base domain (default MONARCH_DOMAIN,
@@ -249,7 +249,7 @@ class Config:
         # The public IdP host, not AUTHENTIK_BASE_URL: this zone points that at
         # the internal address, and the flow must run where a browser would.
         self.idp = (args.idp or pick("MONARCH_SSO_IDP", default="")
-                    or "https://auth.cerulean.innotel.us").rstrip("/")
+                    or "https://auth.innotel.us").rstrip("/")
         self.api = pick("AUTHENTIK_API_URL", default=self.idp).rstrip("/") + "/api/v3"
         self.token = pick("AUTHENTIK_BOOTSTRAP_TOKEN", "AUTHENTIK_API_TOKEN")
         self.group = pick("SSO_REQUIRED_GROUP", default="cerulean-platform")

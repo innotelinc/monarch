@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--client-id", default="",
                         help="the Authentik client id the SSO button presents")
     parser.add_argument("--authentik-base", default="", help="Authentik origin for the API")
-    parser.add_argument("--issuer-host", default="auth.cerulean.innotel.us",
+    parser.add_argument("--issuer-host", default="auth.innotel.us",
                         help="the Authentik issuer host the plugin must authenticate against")
     parser.add_argument("--names", default="",
                         help="comma-separated public names a callback must be registered for")

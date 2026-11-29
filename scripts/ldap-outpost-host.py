@@ -13,7 +13,7 @@ when the password is perfect.
 
 The outpost therefore has to reach Authentik on a *name* under that cookie
 domain, pinned to the server's LAN address with an `extra_hosts` entry. The
-compose file defaults to `auth.cerulean.innotel.us`; this script is the check
+compose file defaults to `auth.innotel.us`; this script is the check
 and the repair for a host whose `.env` (or an old checkout) still points the
 outpost at the bare IP.
 
@@ -41,7 +41,7 @@ import urllib.request
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_FILE = os.environ.get("MONARCH_ENV") or os.path.join(REPO_ROOT, ".env")
 COMPOSE_FILE = os.path.join(REPO_ROOT, "docker-compose.yml")
-DEFAULT_AUTHORITY = "auth.cerulean.innotel.us"
+DEFAULT_AUTHORITY = "auth.innotel.us"
 DEFAULT_PORT = "9000"
 DEFAULT_IP = "192.168.1.71"
 
@@ -149,7 +149,7 @@ def desired(env: dict[str, str], cookie_domain: str,
             raise ValueError(
                 f"no host under Authentik's cookie domain {'.' + cookie_domain if cookie_domain else '(host-only)'} "
                 "is configured; set AUTHENTIK_LDAP_AUTHORITY to a name the server "
-                "answers on (e.g. auth.cerulean.innotel.us)")
+                "answers on (e.g. auth.innotel.us)")
 
     address = (setting(env, "AUTHENTIK_LDAP_AUTHORITY_IP")
                or setting(env, "AUTHENTIK_UPSTREAM_HOST")

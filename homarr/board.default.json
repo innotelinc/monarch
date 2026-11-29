@@ -310,10 +310,10 @@
     {
       "id": "1a2b3c4d-0005-4a05-8005-000000000005",
       "name": "Account",
-      "url": "https://auth.cerulean.innotel.us",
+      "url": "https://auth.innotel.us",
       "behaviour": {
-        "onClickUrl": "https://auth.cerulean.innotel.us",
-        "externalUrl": "https://auth.cerulean.innotel.us",
+        "onClickUrl": "https://auth.innotel.us",
+        "externalUrl": "https://auth.innotel.us",
         "isOpeningNewTab": true,
         "tooltipDescription": "Authentik - sign in & manage your account"
       },

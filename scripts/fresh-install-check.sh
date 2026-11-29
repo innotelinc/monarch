@@ -183,7 +183,7 @@ for app in board.get("apps", []):
 # the trust host rather than this stack's (npm-hosts.conf says the same in its
 # `auth` comment). The board draws a tile for it on purpose.
 external_hosts = {"subscribe.innotel.us", "media.magnate.innotel.us",
-                  "auth.cerulean.innotel.us", "media.innotel.us"}
+                  "auth.innotel.us", "media.innotel.us"}
 
 problems = []
 for u in sorted(set(urls)):
