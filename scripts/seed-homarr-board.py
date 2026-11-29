@@ -137,6 +137,10 @@ APPS = {
     "ZapIt": ("https://zapit.innotel.us", "linkwarden", "ZapIt - short links"),
     "Monarch": ("https://monarch.innotel.us", "jellyfin",
                 "Monarch - this dashboard (apex origin)"),
+    # The voice plane's own front door: the only surface that says whether the
+    # switch is loaded, which lines are up, and what the DID resolves to.
+    "CHRIST": ("https://christ.innotel.us", "asterisk",
+               "CHRIST - one AI voice system (Cantus switch, wiring, souls)"),
     # Straight at the endpoint a client is handed before it has a session, so the
     # state of the splash is readable without a shell on the media host: the crest
     # means the guard is holding, a poster wall means a scan rewrote the collage
@@ -289,6 +293,7 @@ DESIGN = (
         app_tile("Atlas"),
         app_tile("ZapIt"),
         app_tile("Monarch"),
+        app_tile("CHRIST"),
         app_tile("Splash (live)"),
     )),
     ("Infrastructure", (
@@ -308,20 +313,45 @@ BOARD_LOGO = "https://monarch.innotel.us/monarch/monarch-crown.svg"
 BOARD_COLORS = ("#e3c27b", "#b5101f")   # primary (champagne), secondary (velvet)
 # The backdrop is the same asset the landing page and Jellyfin carry, served
 # from the public apex so the board needs no second origin.
-BOARD_BACKGROUND = "https://monarch.innotel.us/monarch/monarch-background.svg"
-BOARD_CUSTOM_CSS = (
-    "/* Monarch — obsidian board, champagne ink, velvet accents. */\n"
-    "html body { background-attachment: fixed !important; }\n"
-    "a { color: #e3c27b; }\n"
-    "a:hover { color: #f5dca6; }\n"
-    '[class*="mantine-Card-root"], [class*="mantine-Paper-root"] {\n'
-    "  background: rgb(18 20 24 / 74%) !important;\n"
-    "  backdrop-filter: blur(8px);\n"
-    "  border-color: rgb(227 194 123 / 22%) !important;\n"
-    "}\n"
-    '[class*="mantine-Card-root"]:hover { border-color: rgb(227 194 123 / 55%) !important; }\n'
-    '[class*="mantine-Title-root"] { letter-spacing: .015em; }\n'
-)
+BOARD_BACKGROUND = ""  # the backdrop (and its scrim) lives in BOARD_CUSTOM_CSS
+BOARD_CUSTOM_CSS = """/* Monarch — champagne ink on Homarr's own surfaces, with a scrimmed backdrop,
+   so the board stays readable in both of Homarr's schemes. */
+a { color: #e3c27b; }
+a:hover { color: #f5dca6; }
+[class*="mantine-Card-root"], [class*="mantine-Paper-root"] {
+  border-color: rgb(227 194 123 / 26%) !important;
+}
+[class*="mantine-Card-root"]:hover, [class*="mantine-Paper-root"]:hover {
+  border-color: rgb(227 194 123 / 55%) !important;
+}
+html[data-mantine-color-scheme="dark"] body {
+  background-attachment: fixed !important; background-size: cover !important;
+  background-image: linear-gradient(rgb(8 9 11 / 88%), rgb(8 9 11 / 94%)),
+    url("https://monarch.innotel.us/monarch/monarch-background.svg") !important;
+}
+html[data-mantine-color-scheme="light"] body {
+  background-attachment: fixed !important; background-size: cover !important;
+  background-image: linear-gradient(rgb(250 247 240 / 93%), rgb(250 247 240 / 97%)),
+    url("https://monarch.innotel.us/monarch/monarch-background.svg") !important;
+}
+"""
+
+# Units and clock, exactly as the board shows them: US Eastern, 12-hour,
+# Fahrenheit. The keys are Homarr's own (weather: isFormatFahrenheit; clock:
+# is24HourFormat, useCustomTimezone, timezone) — read from the widget schemas,
+# not guessed from the labels.
+WIDGET_OPTIONS = {
+    "clock": {
+        "is24HourFormat": False,
+        "useCustomTimezone": True,
+        "timezone": "America/New_York",
+    },
+    "weather": {"isFormatFahrenheit": True},
+}
+
+# The server-side locale that matches those widgets (12-hour, US conventions).
+DEFAULT_LOCALE = "en-US"
+
 
 
 def repair_stale_url(href: str) -> tuple[str, bool]:
@@ -591,6 +621,31 @@ def ensure_items(db, board_id: str, app_ids: dict[str, str]) -> dict[str, str]:
     return by_name
 
 
+def apply_widget_options(db, board_id: str) -> int:
+    """Give the clock and weather tiles the estate's units.
+
+    Options live on the item row, so a rebuild that re-places tiles keeps
+    whatever was there — usually Homarr's defaults (24-hour, Celsius). This is
+    the pass that makes 12-hour Eastern and Fahrenheit the seeded state.
+    """
+    changed = 0
+    for kind, wanted in WIDGET_OPTIONS.items():
+        for row in db.execute(
+            "SELECT id, options FROM item WHERE board_id=? AND kind=?", (board_id, kind)
+        ).fetchall():
+            try:
+                doc = json.loads(row["options"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            opts = doc.setdefault("json", {})
+            if all(opts.get(k) == v for k, v in wanted.items()):
+                continue
+            opts.update(wanted)
+            db.execute("UPDATE item SET options=? WHERE id=?", (json.dumps(doc), row["id"]))
+            changed += 1
+    return changed
+
+
 def main():
     if not os.path.exists(DB_PATH):
         sys.exit(f"DB not found: {DB_PATH}")
@@ -614,8 +669,10 @@ def main():
             root_id, sections = ensure_sections(db, board["id"])
             placed = place_board(db, board["id"], layouts, root_id, sections, items)
             removed = drop_dead(db, board["id"])
+            units = apply_widget_options(db, board["id"])
             total_placed += placed
-            print(f"  {placed} tile(s) placed in {len(DESIGN)} sections, {removed} removed")
+            print(f"  {placed} tile(s) placed in {len(DESIGN)} sections, {removed} removed, "
+                  f"{units} widget(s) set to 12-hour Eastern / Fahrenheit")
 
         # The board is the dashboard: its title, its mark, its palette, and the
         # apex/home board for every user (an existing user keeps their own choice
@@ -629,6 +686,8 @@ def main():
             (BOARD_TITLE, BOARD_TITLE, BOARD_LOGO, BOARD_LOGO,
              BOARD_COLORS[0], BOARD_COLORS[1], BOARD_BACKGROUND, "fixed", "cover",
              BOARD_CUSTOM_CSS, first))
+        db.execute("UPDATE serverSetting SET value=? WHERE setting_key='culture'",
+                   (json.dumps({"json": {"defaultLocale": DEFAULT_LOCALE}}),))
         db.execute("UPDATE serverSetting SET value=? WHERE setting_key='board'",
                    (json.dumps({"json": {"homeBoardId": first, "mobileHomeBoardId": first,
                                          "enableStatusByDefault": True,
