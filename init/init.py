@@ -268,7 +268,11 @@ OIDC_ROLE_MAPPINGS = [
         "is_admin": "false",
         "live_tv_management": "false",
         "media_playback": "true",
-        "content_deletion": "false",
+        # The household role keeps deletion: Jellyfin's Remove media button
+        # shows for everyone and 403s without this, and the plugin re-applies
+        # the mapping on every sign-in - so an API-side change alone is undone
+        # at the next login.
+        "content_deletion": "true",
         "priority": "10",
     },
     {
