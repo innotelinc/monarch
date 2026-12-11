@@ -240,7 +240,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:897fc0a09c9949438d2763d9ee43ea40b052533f1d515a84101c91e75ed2dd04
+    image: ghcr.io/hotio/sonarr@sha256:e852d5f5559366bf53a317336237c4ac8795b8df4a5d0be2d410c24ad72c286a
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -254,7 +254,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:dd6887a0b3b263e2615ab17c748198f5bf36afd7884178a5a6cc3c62ba3e87fa
+    image: ghcr.io/hotio/radarr@sha256:dabf3e27ae47ee8c1648b43a813b609150edd3f7a6143ae2661b2b539251cbcd
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -268,7 +268,7 @@ services:
   lidarr:
     <<: *common-keys
     container_name: lidarr
-    image: ghcr.io/hotio/lidarr@sha256:ee42b2ea1e4499028300a0d957a0a1bae8e19a5ffe7f788f09448cabf884c426
+    image: ghcr.io/hotio/lidarr@sha256:87e17c1ae631ebb66ebaccbf364c5edded768f4cf81f885c8502627041b23a3d
     ports:
       - 127.0.0.1:8686:8686
     volumes:
@@ -286,7 +286,7 @@ services:
     # which predates current Whisparr. (The original reason was qBittorrent
     # 5.2.x support; qBittorrent was replaced by Transmission on 2026-10-01,
     # but a frozen image is still a reason to stay on v2-develop.)
-    image: ghcr.io/hotio/whisparr@sha256:28f969c1a3818a69151c18b19289ff94bedc64653cd094464bb8b25b937e1b19
+    image: ghcr.io/hotio/whisparr@sha256:942874b4d8c4a5aa733b0a3463577b3721012bb4aea0e6eb0baa2bcbd0b48404
     ports:
       - 127.0.0.1:6969:6969
     volumes:
@@ -303,7 +303,7 @@ services:
   prowlarr:
     <<: *common-keys
     container_name: prowlarr
-    image: ghcr.io/hotio/prowlarr@sha256:d1a74dffb508d82157196df2d6cb177c1dac97fcb6350de11ae2f991d5a5f307
+    image: ghcr.io/hotio/prowlarr@sha256:6a1f9759039bff6585f15cae7a72dd059bdfa3e3debda04aff652bf2ecdd135f
     ports:
       - 127.0.0.1:9696:9696
     volumes:
@@ -316,7 +316,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:e4205ddef34ddaae2debe3a7f5eb81472dd7e86e062802474e56ebcafb1996b3
+    image: ghcr.io/hotio/bazarr@sha256:07121c8a36d75526b49c564cf6b7d8dc52ed7b43b11a92d4240c931596772652
     ports:
       - 127.0.0.1:6767:6767
     volumes:
@@ -726,7 +726,7 @@ services:
   authentik-ldap:
     <<: *common-keys
     container_name: authentik-ldap
-    image: ghcr.io/goauthentik/ldap:2026.8.6
+    image: ghcr.io/goauthentik/ldap:2026.11.0
     environment:
       # The public door: NPM terminates TLS for auth.innotel.us on 443 and fronts
       # the core on :9000. Pinning the name to the edge keeps the outpost off a
@@ -737,7 +737,7 @@ services:
       AUTHENTIK_INSECURE: "false"
       AUTHENTIK_TOKEN: ${AUTHENTIK_LDAP_TOKEN:-ak-ldap-outpost-2026}
     extra_hosts:
-      - "${AUTHENTIK_LDAP_AUTHORITY:-auth.innotel.us}:${AUTHENTIK_LDAP_AUTHORITY_IP:-192.168.1.71}"
+      - "${AUTHENTIK_LDAP_AUTHORITY:-auth.innotel.us}:${AUTHENTIK_LDAP_AUTHORITY_IP:-192.168.1.54}"
     depends_on:
       - jellyfin
 
