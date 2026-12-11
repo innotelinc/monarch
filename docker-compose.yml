@@ -143,7 +143,7 @@ services:
     # (`release-12.4`; its own label reports org.opencontainers.image.version
     # 12.4); set JELLYFIN_IMAGE to move off it deliberately instead of by
     # surprise.
-    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:a357636729ea21011e56e2eb6e055b1da2d5b8eced6a4e92432494d85b660c40}
+    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:ef86263b947ced7a404710dfac1e4ed7cf2b30dcc84a494cd891dca574a256f3}
     labels:
       # The digest above is what makes the watch door predictable: Watchtower can
       # only update a container whose reference is a tag it can re-pull, and an
