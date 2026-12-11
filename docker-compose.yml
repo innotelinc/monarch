@@ -165,12 +165,13 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Not 180s. The image's first start in a *new* container chowns the whole
-      # web client (`init-setup-app`), and on overlayfs every chown copies the
-      # file up: measured at ~1,600 paths left after thirteen minutes, against
-      # instant once the ownership is in the container's layer. Twenty minutes
-      # is the honest window before "unhealthy" means anything here.
-      start_period: 1200s
+      # 180s, not the default 0 - and no longer the 1200s the image's own init
+      # needed. That init chowned the whole web client on every recreate, and on
+      # overlayfs every chown copies the file up (measured: 29 minutes for 2 348
+      # files); init/s6-init-setup-app.sh replaces it, after which a new
+      # container reaches the app service 17 s after `docker run`. What is left
+      # to wait for is the first request after a database migration.
+      start_period: 180s
     ports:
       # Host 8097 → container 8096: 8096 on this host belongs to the capstone
       # Control Center (dashboard), so Jellyfin shifts to the next free port.
@@ -209,6 +210,14 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - /docker/appdata/jellyfin:/config
       - /data/media:/data/media:ro
+      # hotio's init owns /usr/share/jellyfin recursively before the app starts.
+      # That tree is image content, so on overlayfs every chown first copies the
+      # file up: measured at 1.1-2.3 s per file, 29 minutes for 2 348 of them, on
+      # every recreate (2026-12-11). The replacement only applies ownership when
+      # hotio cannot read the web client; the assets are read-only and the image
+      # ships them world-readable, so the pass is skipped (see
+      # init/s6-init-setup-app.sh).
+      - ./init/s6-init-setup-app.sh:/etc/s6-overlay/s6-rc.d/init-setup-app/run:ro
 
   ###############################################
   # JELLYSEERR - Request Manager
