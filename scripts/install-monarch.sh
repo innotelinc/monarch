@@ -120,10 +120,25 @@ install_service() {
               monarch-livetv-dial.service monarch-livetv-dial.timer \
               monarch-livetv-monitor.service monarch-livetv-monitor.timer \
               monarch-jellyfin-tls.service monarch-jellyfin-tls.timer \
-              monarch-clipbucket-sync.service monarch-clipbucket-sync.timer; do
+              monarch-clipbucket-sync.service monarch-clipbucket-sync.timer \
+              monarch-update.service monarch-update.timer; do
     $SUDO cp "$root$TARGET/systemd/$unit" "$root/etc/systemd/system/$unit" 2>/dev/null || \
       $SUDO cp "$ROOT/systemd/$unit" "$root/etc/systemd/system/$unit"
   done
+  # The image updater (scripts/monarch-update.sh). Installed here rather than by
+  # hand, because a host rebuilt from this payload otherwise comes up with no
+  # updater at all: Jellyfin is pinned by digest and cannot be moved by
+  # watchtower, and the `:latest` images are otherwise replaced with no health
+  # gate and no rollback. The unit reads /etc/innotel/monarch-update.env, seeded
+  # from the tracked deploy/monarch-update.env.example on first install and never
+  # overwritten after - that is where MONARCH_HEALTH_TIMEOUT and the alert
+  # channel live, and they have to survive a reinstall.
+  $SUDO install -Dm755 "$ROOT/scripts/monarch-update.sh" \
+    "$root/opt/innotel/monarch-update/monarch-update.sh"
+  if [ ! -f "$root/etc/innotel/monarch-update.env" ]; then
+    $SUDO install -Dm600 "$ROOT/deploy/monarch-update.env.example" \
+      "$root/etc/innotel/monarch-update.env"
+  fi
   # `monarch-clipbucket-sync` is the fourth oneshot: it keeps ClipBucket's
   # catalogue in step with the Jellyfin library — additions AND deletions — so the
   # two films that sat in /data/media invisible on 2026-09-28 cannot happen again
@@ -169,7 +184,8 @@ install_service() {
     # certificate is only noticed when a client refuses to connect.
     for timer in monarch-livetv-guide.timer monarch-livetv-dial.timer \
                  monarch-livetv-monitor.timer \
-                 monarch-jellyfin-tls.timer monarch-clipbucket-sync.timer; do
+                 monarch-jellyfin-tls.timer monarch-clipbucket-sync.timer \
+                 monarch-update.timer; do
       $SUDO systemctl --root "$sysroot" enable "$timer" 2>/dev/null || \
         $SUDO ln -sf "/etc/systemd/system/$timer" "$sysroot/etc/systemd/system/timers.target.wants/$timer"
     done
@@ -200,6 +216,11 @@ install_service() {
       $SUDO ln -sf /etc/systemd/system/monarch-jellyfin-tls.timer /etc/systemd/system/timers.target.wants/monarch-jellyfin-tls.timer
     $SUDO systemctl enable monarch-clipbucket-sync.timer 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch-clipbucket-sync.timer /etc/systemd/system/timers.target.wants/monarch-clipbucket-sync.timer
+    # Enabled, not started: it pulls images and recreates containers, which is not
+    # something an install should do while the stack is still coming up. The timer
+    # is Persistent, so a missed 05:00 run fires on the next boot.
+    $SUDO systemctl enable monarch-update.timer 2>/dev/null || \
+      $SUDO ln -sf /etc/systemd/system/monarch-update.timer /etc/systemd/system/timers.target.wants/monarch-update.timer
     $SUDO systemctl start monarch.service 2>/dev/null || true
     $SUDO systemctl start monarch-drift-check.timer 2>/dev/null || true
     for timer in monarch-livetv-guide.timer monarch-livetv-dial.timer \
