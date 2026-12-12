@@ -25,8 +25,9 @@
 #   MONARCH_SERVICES         comma list to manage (default jellyfin, sonarr,
 #                            radarr, lidarr, whisparr, prowlarr, bazarr)
 #   JELLYFIN_IMAGE_TAG       tag whose digest jellyfin is pinned to (default latest)
-#   MONARCH_HEALTH_TIMEOUT   seconds to wait for one service (default 900;
-#                            jellyfin needs ~5 minutes after an image hop)
+#   MONARCH_HEALTH_TIMEOUT   seconds to wait for one service before rolling it
+#                            back (default 900; jellyfin's first start after a
+#                            database migration takes minutes)
 #   MONARCH_SKIP_RECENT      leave a container started this recently alone,
 #                            which is watchtower (default 900)
 #   MONARCH_QUARANTINE_DAYS  stop retrying a service that failed to settle on an
