@@ -61,7 +61,13 @@ install_docker() {
      command -v apt-get >/dev/null 2>&1 && [ "${MONARCH_ALLOW_APT:-1}" = "1" ]; then
     $SUDO apt-get install -y sqlite3 2>/dev/null || true
   fi
-  command -v docker >/dev/null 2>&1 && return 0
+  # The units start the stack with `docker compose`, so the daemon is not enough:
+  # Ubuntu's docker.io ships without the compose plugin, and a host in that state
+  # installed cleanly and then crash-looped monarch.service on "unknown shorthand
+  # flag: 'f' in -f". Test the plugin the units actually call.
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    return 0
+  fi
   if command -v apt-get >/dev/null 2>&1 && [ "${MONARCH_ALLOW_APT:-1}" = "1" ]; then
     $SUDO apt-get update
     # docker-compose-v2 is the Ubuntu-archive plugin; docker-compose-plugin is
@@ -70,10 +76,10 @@ install_docker() {
       $SUDO apt-get install -y docker.io docker-compose-plugin curl rsync openssl python3 sqlite3
     $SUDO systemctl enable --now docker 2>/dev/null || true
   fi
-  command -v docker >/dev/null 2>&1 || {
-    echo "Docker is unavailable. Connect to the internet or provide a preinstalled Docker runtime." >&2
+  if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+    echo "Docker with the compose plugin is unavailable (the units run \`docker compose\`). Connect to the internet or provide a preinstalled Docker runtime that has it." >&2
     exit 2
-  }
+  fi
 }
 
 load_docker_images() {
