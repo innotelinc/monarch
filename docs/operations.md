@@ -440,13 +440,22 @@ to that bridge address — working, but one `docker compose up` away from pointi
 at whatever the bridge hands out next, which is drift no check can see. Hence the
 name: it is the only stable handle, and it is what `--check` now compares.
 
+**Corrected 2026-12-14.** That measurement names a gateway that has since been
+retired: the edge moved off the `proxy` instance onto the i4 host (`/srv/npm-edge`,
+see that host's `I4-RUNBOOK.md`), and the gate now runs beside it as
+`npm-edge-sso` on the same `npm-gate` network. `cerulean-npm-sso` does not resolve
+on the host stack at all, so a row still naming it fails closed - a 502 - rather
+than opening. The row reads `docker:npm-edge-sso`, the rendered vhost says
+`set $server "npm-edge-sso"`, and the public name answers 302 into Authentik;
+measured the same day.
+
 | Subdomain | Service | Port | WebSockets |
 |-----------|---------|------|------------|
 | `monarch.innotel.us` (apex, `@`) | Monarch landing page (static) | 14014 | - |
 | `auth.monarch.innotel.us` | Authentik (SSO + user portal) | 9000 | - |
 | `media.magnate.innotel.us` | Jellyfin via Magnate edge | 8097 → container 8096 | yes |
 | `tv.monarch.innotel.us` | IPTV/EPG guide | 3011 → container 3000 | - |
-| `admin.monarch.innotel.us` | Nginx Proxy Manager admin (SSO-gated) | `docker:cerulean-npm-sso` → 4180 → UI :81 | - |
+| `admin.monarch.innotel.us` | Nginx Proxy Manager admin (SSO-gated) | `docker:npm-edge-sso` → 4180 → UI :81 | - |
 | `req.monarch.innotel.us` | Jellyseerr request portal | 5055 | yes |
 | `subscribe.monarch.innotel.us` | shared subscribe portal (public landing page) | 3040 | - |
 
@@ -543,9 +552,35 @@ First-time NPM admin (local mode) needs no manual step: current NPM images
 boot **without** a default account, and the script bootstraps the admin from
 `NPM_ADMIN_EMAIL` / `NPM_ADMIN_PASSWORD` automatically. If your NPM still has
 the legacy `admin@example.com` / `changeme` default, the configured admin is
-created alongside it. In remote mode make sure `NPM_ADMIN_EMAIL` /
-`NPM_ADMIN_PASSWORD` are the existing server's real credentials. The script
-prints clear guidance if the API login fails.
+created alongside it. The script prints clear guidance if the API login fails.
+
+**On an SSO-only edge the API credential is a service account, not a person's
+login.** `/srv/npm-edge` is that build: `npm.user` has no password column at all,
+and a human signs in through Authentik via the `npm-edge-sso` gateway. The build
+keeps the password grant for the accounts listed in `AUTH_SERVICE_ACCOUNTS`
+(`/srv/npm-edge/docker-compose.yml`, default `admin@innotel.us`) and for nothing
+else; the hash those logins check lives in `npm.auth` (`user_id`,
+`type='password'`, bcrypt), not in `npm.user`. So:
+
+* `NPM_ADMIN_EMAIL` must name that service account, and `NPM_ADMIN_PASSWORD` must
+  be the password its hash was made from. The admin's own SSO password is not
+  usable here, and no UI shows either one;
+* `NPM_BASE_URL` must be the LAN address (`http://192.168.1.54:81`), never
+  `https://admin.monarch.innotel.us` - that name is SSO-gated and 302s the login
+  to Authentik;
+* a refused login means one of the two is wrong, **not** that the proxy hosts have
+  drifted. `npm-proxy-hosts.py` prints `ERROR: cannot read the live proxy hosts
+  (the API login was refused)` and names `AUTH_SERVICE_ACCOUNTS`, and `drift-check`
+  reports `npm: cannot read the live proxy hosts (the edge refused the API login)`
+  as a finding in its own right. That refusal was mistaken for proxy drift on five
+  consecutive heals before 2026-12-14, which is what those two messages exist to
+  stop.
+
+To rotate it: dump `npm.auth` first (`docker exec npm-edge-db mysqldump -uroot
+-p<root-pw> npm auth > auth-<stamp>.sql`), write the new bcrypt hash, and update
+`NPM_ADMIN_PASSWORD` in `.env` in the same change - every automation on this host
+(`npm-proxy-hosts.py`, `npm-theme.py`, `jellyfin-tls.py`) logs in with it, and no
+person does.
 
 > The proxy hosts are created with `client_max_body_size 0;`, exploit
 > blocking and HTTPS-forcing enabled; `monarch-recs` and `monarch-health`
@@ -1129,6 +1164,14 @@ connection, a timeout or a 4xx/5xx the app produced are findings, named per tile
 exit 2 is "cannot look" (no board database here) and stays a note. Nothing in the
 estate clicked those links before, which is how the board carried
 `*.monarch.local` hrefs for months.
+
+A failure that could still be a blip - nothing answered at all, or the upstream
+answered 5xx, which is what a gateway mid-restart looks like - is asked a second
+time (`--retries`, `--retry-delay`) before the tile is called dead, and a tile that
+answers on the retry is reported as **flaky** rather than failed. The run that
+flagged a healthy tile and passed on the rerun was exactly that, and a false page
+is how a check stops being read. A 4xx is never retried: the app answered, and the
+answer was no.
 
 `scripts/drift-check.sh` runs `--check` read-only on the timer, and reports exit 2
 as a skip so a host running part of the group is not a drifted host. The design

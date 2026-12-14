@@ -33,6 +33,19 @@ which cannot resolve from wherever this runs, so a *name-resolution* failure is 
 note ("Homarr probes it from its own network") and only an answered-but-failing
 probe is a finding.
 
+ONE BLIP IS NOT A DEAD TILE
+---------------------------
+One look per URL called a tile dead on a run where the service was merely between
+answers - a gateway that had just been recreated, a sign-in page whose first
+request paid the cold-start cost - and the rerun passed. That is a false page, and
+a false page is how a check stops being read.
+
+So a failure that could still be a blip - nothing answered at all, or the upstream
+answered 5xx - is asked again after `--retry-delay`, and a tile that answers on the
+retry is a **note** saying it is flaky (named on every run, not smoothed away)
+instead of a FAIL. A 4xx is a definitive answer and is never retried, so a real 404
+still costs exactly one request. `--retries 0` is the old single-look behaviour.
+
 WHAT IS NOT A FINDING YET (`KNOWN_DOWN`)
 ---------------------------------------
 Three tiles name products that another estate's edge does not serve yet. They are
@@ -47,6 +60,7 @@ USAGE
     HOMARR_DB=/path/to/db.sqlite python3 scripts/check-board-tiles.py --timeout 15
     python3 scripts/check-board-tiles.py --strict           # KNOWN_DOWN counts too
     python3 scripts/check-board-tiles.py --no-icons         # links only
+    python3 scripts/check-board-tiles.py --retries 0        # one look per URL, no retry
 
 Exit codes, as everywhere in this repo: 0 = every tile answers (or is known down),
 1 = at least one does not (each named), 2 = cannot run (no database, no sqlite3, no
@@ -59,6 +73,7 @@ import argparse
 import os
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -68,6 +83,10 @@ DEFAULT_DB = os.environ.get("HOMARR_DB", "/docker/appdata/homarr/appdata/db/db.s
 USER_AGENT = "monarch-board-check/1"
 # Answering, but not for the public: a gated page is a live tile.
 ALIVE_STATUSES = (401, 403)
+# From here up the answer came from something in front of the app - a gateway that
+# was mid-restart is exactly this - so it is worth a second look. Below it, a 4xx is
+# the app saying no, and asking again only wastes a request.
+TRANSIENT_FLOOR = 500
 # A status probe that cannot even resolve is not a finding from a shell: the board's
 # own probes run inside the compose network, where `monarch-health` is a name.
 import re  # noqa: E402 - kept beside its only use, below the constants
@@ -168,6 +187,38 @@ def probe(href: str, timeout: float) -> tuple[bool, str]:
     return False, f"HTTP {code}"
 
 
+def transient(detail: str) -> bool:
+    """Could this failure be a blip rather than the tile being dead?
+
+    Nothing answered, or a 5xx: both are what a restarting container looks like
+    from outside, and both are worth one more look. A 4xx is not - the app
+    answered, and the answer was no.
+    """
+    if detail.startswith("cannot connect"):
+        return True
+    status = detail.partition(" ")[2]
+    return status.isdigit() and int(status) >= TRANSIENT_FLOOR
+
+
+def probe_patiently(href: str, timeout: float, retries: int,
+                    delay: float) -> tuple[bool, str, int, str]:
+    """Ask once, then again while the failure could still be a blip.
+
+    Returns (answers?, last detail, attempts made, the FIRST detail). The first
+    detail is kept because a tile that answers on the second attempt still has to
+    say what went wrong the first time - that is the whole difference between a
+    flaky tile and a healthy one, and it is the thing a reader needs when the same
+    tile goes red for real.
+    """
+    ok, detail = probe(href, timeout)
+    first, attempts = detail, 1
+    while not ok and attempts <= retries and transient(detail):
+        time.sleep(delay)
+        attempts += 1
+        ok, detail = probe(href, timeout)
+    return ok, detail, attempts, first
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("db", nargs="?", default=DEFAULT_DB,
@@ -180,6 +231,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="check links only (a host with no egress to the icon CDN)")
     parser.add_argument("--no-ping", action="store_true",
                         help="do not check the status probes (ping_url)")
+    parser.add_argument("--retries", type=int, default=1,
+                        help="extra attempts for a failure that could be a blip "
+                             "(default 1; 0 = one look per URL)")
+    parser.add_argument("--retry-delay", type=float, default=1.0,
+                        help="seconds between attempts (default 1)")
     args = parser.parse_args(argv)
 
     try:
@@ -188,27 +244,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check-board-tiles: {error}", file=sys.stderr)
         return 2
 
-    answered: dict[str, tuple[bool, str]] = {}
-    icons: dict[str, tuple[bool, str]] = {}
+    answered: dict[str, tuple[bool, str, int, str]] = {}
+    icons: dict[str, tuple[bool, str, int, str]] = {}
     dead: list[str] = []
     dead_tiles: set[str] = set()
     known: list[str] = []
+    flaky: list[str] = []
     for name, href, _icon, _ping in rows:
         if not href:
             dead.append(f"{name}: no href - the tile cannot be clicked")
             dead_tiles.add(name)
             continue
         if href not in answered:
-            answered[href] = probe(href, args.timeout)
-        ok, detail = answered[href]
+            answered[href] = probe_patiently(href, args.timeout, args.retries,
+                                             args.retry_delay)
+        ok, detail, attempts, first = answered[href]
         if ok:
+            if attempts > 1:
+                flaky.append(f"{name} → {href}: answered on attempt {attempts} "
+                             f"({detail}); the first look was {first} - flaky, not dead")
             continue
+        tried = f" after {attempts} attempts" if attempts > 1 else ""
         host = urllib.parse.urlsplit(href).hostname or ""
         reason = KNOWN_DOWN.get(host)
         if reason and not args.strict:
-            known.append(f"{name} → {href}: known down - {reason}")
+            known.append(f"{name} → {href}: known down - {reason}{tried}")
         else:
-            dead.append(f"{name} → {href}: {detail}")
+            dead.append(f"{name} → {href}: {detail}{tried}")
             dead_tiles.add(name)
 
     if not args.no_icons:
@@ -216,11 +278,17 @@ def main(argv: list[str] | None = None) -> int:
             if not icon:
                 continue
             if icon not in icons:
-                icons[icon] = probe(icon, args.timeout)
-            ok, detail = icons[icon]
-            if not ok:
-                dead.append(f"{name} (icon) → {icon}: {detail}")
-                dead_tiles.add(name)
+                icons[icon] = probe_patiently(icon, args.timeout, args.retries,
+                                              args.retry_delay)
+            ok, detail, attempts, first = icons[icon]
+            if ok:
+                if attempts > 1:
+                    flaky.append(f"{name} (icon) → {icon}: answered on attempt "
+                                 f"{attempts} ({detail}); the first look was {first}")
+                continue
+            tried = f" after {attempts} attempts" if attempts > 1 else ""
+            dead.append(f"{name} (icon) → {icon}: {detail}{tried}")
+            dead_tiles.add(name)
 
     # The status probe: a second question from the same tile. Only distinct URLs
     # that are not already the href are worth asking again. A probe note is kept
@@ -234,18 +302,25 @@ def main(argv: list[str] | None = None) -> int:
             if not ping or ping == href:
                 continue
             if ping not in status:
-                status[ping] = probe(ping, args.timeout)
-            ok, detail = status[ping]
+                status[ping] = probe_patiently(ping, args.timeout, args.retries,
+                                               args.retry_delay)
+            ok, detail, attempts, first = status[ping]
             if ok:
+                if attempts > 1:
+                    flaky.append(f"{name} (status) → {ping}: answered on attempt "
+                                 f"{attempts} ({detail}); the first look was {first}")
                 continue
+            tried = f" after {attempts} attempts" if attempts > 1 else ""
             if DNS_FAILURES.search(detail):
                 probe_notes.append(f"{name} (status) → {ping}: not resolvable from here "
                                    f"({detail}) - Homarr probes it from its own network")
             else:
-                dead.append(f"{name} (status) → {ping}: {detail}")
+                dead.append(f"{name} (status) → {ping}: {detail}{tried}")
                 dead_tiles.add(name)
 
     for line in known:
+        print(f"  note  {line}")
+    for line in flaky:
         print(f"  note  {line}")
     for line in probe_notes:
         print(f"  note  {line}")
@@ -257,17 +332,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     probe_tail = (f"; {len(probe_notes)} status probe(s) not resolvable from here"
                   if probe_notes else "")
+    flaky_tail = (f"; {len(flaky)} answered on a retry (flaky, named above)"
+                  if flaky else "")
     if known:
         print(f"\n  ok    {len(rows) - len(known)} of {len(rows)} tile(s) answer; "
               f"{len(known)} known down (named above, not hidden — --strict makes "
               f"them findings)"
-              + (f"; {len(icons)} icon(s) answer" if icons else "") + probe_tail)
+              + (f"; {len(icons)} icon(s) answer" if icons else "") + probe_tail + flaky_tail)
         return 0
     if icons:
-        print(f"  ok    {len(answered)} link(s), {len(icons)} icon(s) answer{probe_tail}")
+        print(f"  ok    {len(answered)} link(s), {len(icons)} icon(s) answer{probe_tail}"
+              f"{flaky_tail}")
         return 0
     print(f"  ok    all {len(rows)} tile(s) answer "
-          f"({len(answered)} distinct URL(s) probed){probe_tail}")
+          f"({len(answered)} distinct URL(s) probed){probe_tail}{flaky_tail}")
     return 0
 
 

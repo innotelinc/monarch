@@ -414,6 +414,17 @@ are written by hand and describe the behaviour change, not the commits.
 
 ### Fixed
 
+- **A tile that was merely between answers was called dead.** The board probe
+  asked each URL once with an 8 s timeout, and the run that flagged a healthy
+  tile passed on the rerun - a false page, which is how a check stops being read.
+  `check-board-tiles.py` now asks again (once by default; `--retries`,
+  `--retry-delay`) when the failure could still be a blip: nothing answered, or
+  the upstream answered 5xx, which is what a gateway mid-restart looks like. A
+  tile that answers on the retry is reported as **flaky**, named on every run, so
+  it is not silently smoothed away; a tile that fails both looks is still a FAIL
+  and now says how often it was asked. A 4xx is a definitive answer and is never
+  retried, so a real 404 still costs exactly one request, and `--retries 0` is the
+  old single-look behaviour.
 - **A TV was told to connect to an address only the docker bridge could
   reach.** `GET /System/Info/Public` carries a `LocalAddress`, and the native
   clients (Android TV, Roku, iOS) keep it and re-dial it — so a Fire TV that had

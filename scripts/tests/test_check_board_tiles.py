@@ -71,6 +71,25 @@ def serve(status: int = 200, headers: dict[str, str] | None = None):
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
 
 
+def serve_scripted(statuses: list[int]):
+    """A loopback server answering `statuses` in order (the last one repeats).
+
+    Returns the server, its base URL and the request log, so a test can say how
+    many times a URL was asked as well as what it answered.
+    """
+    seen: list[int] = []
+
+    class _Scripted(_Handler):
+        def do_GET(self):  # noqa: N802 - the base class names it
+            seen.append(1)
+            self.status = statuses[min(len(seen) - 1, len(statuses) - 1)]
+            super().do_GET()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Scripted)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/", seen
+
+
 def dead_port() -> int:
     """A port nothing listens on, bound once so the OS picks a free one."""
     import socket
@@ -171,7 +190,7 @@ class BoardTiles(unittest.TestCase):
 
     def test_a_tile_the_app_itself_fails_is_a_finding(self):
         db = make_board(self.tmp / "broken.sqlite", [("Radarr", self.server(502))])
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("Radarr", out)
         self.assertIn("HTTP 502", out)
@@ -181,7 +200,7 @@ class BoardTiles(unittest.TestCase):
         # nothing, or a port with no listener behind it.
         href = f"http://127.0.0.1:{dead_port()}/"
         db = make_board(self.tmp / "dead.sqlite", [("Onyx", href)])
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("Onyx", out)
         self.assertIn("cannot connect", out)
@@ -192,7 +211,7 @@ class BoardTiles(unittest.TestCase):
             ("Onyx", f"http://127.0.0.1:{dead_port()}/"),
             ("Sonarr", self.server()),
         ])
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("1 of 3 tile(s)", out)
 
@@ -237,7 +256,7 @@ class BoardTiles(unittest.TestCase):
         # it is down, and a red dot with nothing behind it is the worst of both.
         db = make_board(self.tmp / "ping.sqlite", [("Splash (live)", self.server())],
                         ping=self.server(503))
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("(status)", out)
         self.assertIn("HTTP 503", out)
@@ -263,6 +282,52 @@ class BoardTiles(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("(status)", out)
 
+    def test_a_tile_that_answers_on_the_second_attempt_is_a_note(self):
+        # The false page this retry exists for: one look, the service was between
+        # answers (a gateway just recreated), and the next run passed. It is named
+        # as flaky on every run - not swallowed, and not a FAIL.
+        server, url, seen = serve_scripted([502, 200])
+        self.servers.append(server)
+        db = make_board(self.tmp / "flaky.sqlite", [("Radarr", url)])
+        code, out, _ = run(str(db), "--retry-delay", "0")
+        self.assertEqual(code, 0, out)
+        self.assertIn("answered on attempt 2", out)
+        self.assertIn("flaky, not dead", out)
+        self.assertIn("1 answered on a retry", out)
+        self.assertNotIn("FAIL", out)
+        self.assertEqual(len(seen), 2)
+
+    def test_a_definitive_4xx_is_not_retried(self):
+        # A 4xx is the app saying no, and it will still be saying no a second later:
+        # asking again only doubles the requests a stale path costs on every run.
+        server, url, seen = serve_scripted([404])
+        self.servers.append(server)
+        db = make_board(self.tmp / "nothere.sqlite", [("Onyx", url)])
+        code, out, _ = run(str(db), "--retry-delay", "0")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(len(seen), 1, "a 4xx was asked twice")
+        self.assertNotIn("after 2 attempts", out)
+
+    def test_retries_can_be_switched_off(self):
+        # --retries 0 is the old single-look behaviour, which is what a host with no
+        # patience (or a synchronous caller) wants.
+        server, url, seen = serve_scripted([502, 200])
+        self.servers.append(server)
+        db = make_board(self.tmp / "noretry.sqlite", [("Radarr", url)])
+        code, out, _ = run(str(db), "--retry-delay", "0", "--retries", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("HTTP 502", out)
+        self.assertEqual(len(seen), 1)
+
+    def test_a_tile_that_stays_dead_says_how_often_it_was_asked(self):
+        # The retry must not hide a real failure: a tile that fails both looks is
+        # still a FAIL, and says so, so nobody re-runs the check to be sure.
+        href = f"http://127.0.0.1:{dead_port()}/"
+        db = make_board(self.tmp / "asked.sqlite", [("Onyx", href)])
+        code, out, _ = run(str(db), "--retry-delay", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("after 2 attempts", out)
+
     def test_a_tile_with_no_href_says_so(self):
         db = make_board(self.tmp / "empty.sqlite", [("Placeholder", "")])
         code, out, _ = run(str(db))
@@ -284,13 +349,13 @@ class BoardTiles(unittest.TestCase):
         self.addCleanup(restore)
         board.KNOWN_DOWN["127.0.0.1"] = "served by the voice estate's edge"
 
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 0, out)
         self.assertIn("known down - served by the voice estate's edge", out)
         self.assertIn("1 known down", out)
         self.assertNotIn("FAIL", out)
 
-        code, out, _ = run(str(db), "--strict")
+        code, out, _ = run(str(db), "--strict", "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL", out)
 
@@ -309,7 +374,7 @@ class BoardTiles(unittest.TestCase):
         board.KNOWN_DOWN.clear()
         board.KNOWN_DOWN["pbx.zeus.innotel.us"] = "known"
 
-        code, out, _ = run(str(db))
+        code, out, _ = run(str(db), "--retry-delay", "0")
         self.assertEqual(code, 1, out)
         self.assertIn("Zeus PBX", out)
 
