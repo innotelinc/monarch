@@ -209,7 +209,14 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /docker/appdata/jellyfin:/config
-      - /data/media:/data/media:ro
+      # Read-write on purpose: deleting an item is `unlink()` inside the media
+      # tree, and under `:ro` the kernel answers that with EROFS, which the
+      # client reports as "There was an error deleting the item from the server.
+      # Please check that Jellyfin has write access to the media folder and try
+      # again." A user holding EnableContentDeletion is still refused - v12 has
+      # no library-level switch, so the mount was the last thing in the way.
+      # Metadata still lives in /config; only deletes need write here.
+      - /data/media:/data/media:rw
       # hotio's init owns /usr/share/jellyfin recursively before the app starts.
       # That tree is image content, so on overlayfs every chown first copies the
       # file up: measured at 1.1-2.3 s per file, 29 minutes for 2 348 of them, on
@@ -249,7 +256,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:e852d5f5559366bf53a317336237c4ac8795b8df4a5d0be2d410c24ad72c286a
+    image: ghcr.io/hotio/sonarr@sha256:9849e81aa101db2940e8dc32ed2b02fc17526609f862d770a5bdc8fbb6b72973
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -263,7 +270,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:dabf3e27ae47ee8c1648b43a813b609150edd3f7a6143ae2661b2b539251cbcd
+    image: ghcr.io/hotio/radarr@sha256:70100117aa2ac6c47e3d2ab56f4ec25e7b139737f2082d48fb803985b1d63c5f
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -325,7 +332,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:ec5a97b73c962abdf1b753b09ae5affc592052060aa8ca2ff26a3f7d98fde180
+    image: ghcr.io/hotio/bazarr@sha256:7f48be948bb3fafbe4cff23ca61f86e580d546ec1259ddff304c8da7e2dc7ec6
     ports:
       - 127.0.0.1:6767:6767
     volumes:
