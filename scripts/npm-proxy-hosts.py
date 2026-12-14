@@ -975,11 +975,21 @@ def main():
     client = NpmClient(npm_url)
     token = client.login(npm_email, npm_pass, quiet=True) if live else None
     if not token and live:
-        print("  NPM did not accept the configured admin login - checking whether "
-              "this is a first-run instance that needs its admin created...")
+        print("  NPM did not accept the configured login - checking whether this is "
+              "a first-run instance that needs its admin created...")
         client.bootstrap_first_admin(npm_email, npm_pass)
         token = client.login(npm_email, npm_pass)
     if not token and live:
+        # This edge signs the UI in through SSO and keeps the password grant only
+        # for automation service accounts (AUTH_SERVICE_ACCOUNTS on the NPM host,
+        # admin@<domain> by default) and for break-glass. An SSO identity is not a
+        # usable credential here, so say which one is wanted instead of leaving a
+        # bare "login failed" for the next person to misread as a broken edge.
+        print("  ERROR: cannot read the live proxy hosts (the API login was refused),")
+        print("         so no proxy host was compared and nothing can be judged.")
+        print("  NPM_ADMIN_EMAIL/NPM_ADMIN_PASSWORD must name a password-grant")
+        print("  service account on the NPM host (AUTH_SERVICE_ACCOUNTS). The admin")
+        print("  UI itself is SSO-only, so the browser credential will not work here.")
         sys.exit(1)
 
     # Newer NPM versions tightened the API schema (renamed fields, strict

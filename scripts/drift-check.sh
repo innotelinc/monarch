@@ -1528,8 +1528,15 @@ if [ "$npm_container" -eq 1 ] \
       say "ok: npm proxy hosts match npm-hosts.conf"
       [ "$QUIET" -eq 0 ] && printf '%s\n' "$npm_out" | indent
     else
-      NPM_DRIFT=1
-      fail "npm: proxy hosts drifted from npm-hosts.conf"
+      if printf '%s\n' "$npm_out" | grep -q "cannot read the live proxy hosts"; then
+        # Not drift: nothing was compared, because the API refused the login.
+        # Running the reconciler here would fail at the same login, so leave
+        # NPM_DRIFT clear and report the one thing that is actually wrong.
+        fail "npm: cannot read the live proxy hosts (the edge refused the API login)"
+      else
+        NPM_DRIFT=1
+        fail "npm: proxy hosts drifted from npm-hosts.conf"
+      fi
       printf '%s\n' "$npm_out" | indent >&2
     fi
   fi
