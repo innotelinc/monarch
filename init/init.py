@@ -631,7 +631,17 @@ def configure_authentik_ldap():
     if not AUTHENTIK_BASE_URL or not AUTHENTIK_BOOTSTRAP_TOKEN:
         _log("WARNING: Authentik not configured - skipping LDAP provisioning.")
         return False
-    if not wait_for(AUTHENTIK_BASE_URL, "/-/health/ready/", "Authentik"):
+    # Bounded, and it names the address it tried. wait_for() defaults to a 900s
+    # window and _http() waits 30s per connect, so a base URL nothing answers
+    # (this deployment carried http://<lan-ip>:9000, and Authentik's :9000 is
+    # not published on the LAN - only the public https door is) spent the full
+    # fifteen minutes retrying and starved every step scheduled after it.
+    if not wait_for(AUTHENTIK_BASE_URL, "/-/health/ready/", "Authentik",
+                    timeout=120):
+        _log(f"WARNING: {AUTHENTIK_BASE_URL}/-/health/ready/ never answered - "
+             "skipping LDAP provisioning. AUTHENTIK_BASE_URL has to be the "
+             "public https door (e.g. https://auth.innotel.us); the core's "
+             ":9000 port is not reachable from the compose network.")
         return False
 
     bind = ak_ensure_bind_user(LDAP_BIND_USER)
