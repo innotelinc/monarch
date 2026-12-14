@@ -2,6 +2,13 @@
 Description=Keep Jellyfin's generated splash collage replaced by Monarch's artwork
 Documentation=https://github.com/innotelinc/monarch
 After=docker.service
+# A scan storm rewrites the collage several times inside a minute, and each
+# rewrite costs two starts (the restore, then the no-op confirm). The default
+# 5 starts in 10s is below that: on 2026-12-14 a batch of refreshes left the
+# guard `failed` with the poster wall back in place. One scan never needs more
+# than two runs, so widen the window instead of the burst alone.
+StartLimitIntervalSec=60
+StartLimitBurst=20
 
 [Service]
 Type=oneshot
