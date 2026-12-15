@@ -10,6 +10,19 @@ are written by hand and describe the behaviour change, not the commits.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`jellyfin-tls.py --renew` reads Let's Encrypt certificates from the edge's
+  download endpoint.** A certificate NPM manages through Let's Encrypt
+  (`provider: letsencrypt`, the current `media.innotel.us` certificate #240)
+  carries no certificate or key in its API row, so `--renew` stopped with "keeps
+  no key" and `monarch-jellyfin-tls.service` failed on its weekly run. NPM's
+  `/api/nginx/certificates/<id>/download` endpoint serves the material as a ZIP
+  (cert, chain, fullchain and private key); the script now falls back to it when
+  the row has no key, while custom (`provider: other`) rows still read inline.
+  The test that asserted the old refusal now covers both the ZIP path and a ZIP
+  that really has no key.
+
 ### Added
 
 - **The proxy check asks the right question, and the deployment's currency is on

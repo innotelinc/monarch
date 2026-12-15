@@ -1249,7 +1249,11 @@ than asking an operator to fetch it by hand. It authenticates with the same
 `npm-proxy-hosts.py` drives the remote NPM with, picks the certificate covering
 the name (an exact match before a covering wildcard, newest expiry first), writes
 it to `ssl/media.innotel.us.pem` — the file `--check` compares the listener
-against — and installs it:
+against — and installs it. A Let's Encrypt-managed certificate (`provider:
+letsencrypt`) leaves its certificate and key out of the API row, so the script
+reads them from NPM's certificate download endpoint instead (a ZIP with the
+certificate, chain, fullchain and private key); a custom row still returns its
+PEM pair inline:
 
 ```bash
 python3 scripts/jellyfin-tls.py --renew --restart
@@ -1271,7 +1275,8 @@ If the edge holds nothing covering the name, `--renew` says so instead of
 installing nothing: issue it in Cerulean first (`Certificates` →
 `media.innotel.us` → *Issue*). Material that is not on the edge yet still takes
 the manual path — save it as PEM (certificate + key, one file), run `--apply`
-with `--pem`, and restart.
+with `--pem`, and restart. If neither the row nor the download ZIP carries a
+key, `--renew` exits 2 and says so, because there is nothing to install.
 
 **The schedule** is `monarch-jellyfin-tls.timer`, which runs `--renew --restart`
 on Mondays at 04:17 (plus a randomised delay), installed and enabled by

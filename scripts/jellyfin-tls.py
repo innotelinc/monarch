@@ -124,6 +124,7 @@ container has no curl/openssl) — which is not a drifted host.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -132,6 +133,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -416,6 +418,21 @@ def npm_request(base: str, path: str, token: str | None = None,
         raise CantTell(f"the edge answered {path} with something that is not JSON") from error
 
 
+def npm_download(base: str, path: str, token: str) -> bytes:
+    """Fetch a binary endpoint from the edge (the certificate download ZIP)."""
+    request = urllib.request.Request(base.rstrip("/") + path,
+                                     headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace").strip()
+        raise CantTell(f"the edge answered {error.code} for {path}: "
+                       f"{detail or error.reason}") from error
+    except (urllib.error.URLError, OSError) as error:
+        raise CantTell(f"the edge could not be reached at {base}: {error}") from error
+
+
 def npm_token(base: str, identity: str, secret: str) -> str:
     token = npm_request(base, "/api/tokens", method="POST",
                         body={"identity": identity, "secret": secret})
@@ -448,20 +465,48 @@ def select_certificate(entries: list, name: str) -> dict | None:
     return best[1] if best else None
 
 
+def npm_material_from_download(base: str, token: str, cert_id: int) -> str:
+    """Certificate + key for a certificate whose API row holds neither.
+
+    A Let's Encrypt-managed certificate (provider `letsencrypt`) leaves the
+    certificate and key out of the API row - NPM keeps the files on the edge -
+    but its download endpoint still serves them as a ZIP: cert, chain,
+    fullchain and private key. `fullchain` beside the key is the same PEM pair
+    a custom (`provider: other`) row carries inline.
+    """
+    payload = npm_download(base, f"/api/nginx/certificates/{cert_id}/download", token)
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            files = {name.rsplit("/", 1)[-1].lower(): archive.read(name)
+                     for name in archive.namelist()}
+    except zipfile.BadZipFile as error:
+        raise CantTell(f"the edge's certificate {cert_id} download is not a ZIP") from error
+    key = next((data for name, data in sorted(files.items())
+                if b"PRIVATE KEY" in data), b"")
+    certificates = {name: data for name, data in sorted(files.items())
+                    if b"BEGIN CERTIFICATE" in data}
+    fullchain = next((data for name, data in certificates.items() if "fullchain" in name), b"")
+    certificate = fullchain or b"\n".join(certificates.values())
+    if not certificate or not key:
+        raise CantTell(f"the edge's certificate {cert_id} download carries no "
+                       f"{'key' if not key else 'certificate'}, so there is "
+                       "nothing to install from it")
+    return (certificate.decode("utf-8", "replace").rstrip() + "\n"
+            + key.decode("utf-8", "replace").rstrip() + "\n")
+
+
 def npm_material(base: str, token: str, cert_id: int) -> str:
     """A certificate's PEM (certificate + key) as the edge stores it."""
     record = npm_request(base, f"/api/nginx/certificates/{cert_id}", token) or {}
     meta = record.get("meta") or {}
     certificate = record.get("certificate") or meta.get("certificate") or ""
     key = record.get("certificate_key") or meta.get("certificate_key") or ""
-    if not certificate or not key:
-        # A Let's Encrypt-managed certificate keeps its material with the CA, not
-        # in the row, so there is nothing to install from this end - and that is
-        # a thing to say out loud rather than crash on.
-        raise CantTell(f"the edge's certificate {cert_id} keeps no key "
-                       f"(provider {record.get('provider')!r}), so there is nothing "
-                       "to install from it")
-    return certificate.rstrip() + "\n" + key.rstrip() + "\n"
+    if certificate and key:
+        return certificate.rstrip() + "\n" + key.rstrip() + "\n"
+    # A Let's Encrypt-managed certificate keeps its key out of the API row (the
+    # CA holds it, NPM keeps the files on the edge); the download endpoint
+    # still serves the pair as a ZIP.
+    return npm_material_from_download(base, token, cert_id)
 
 
 def covers(sans: list[str], name: str, cn: str = "") -> bool:

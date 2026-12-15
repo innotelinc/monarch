@@ -35,10 +35,12 @@ What is asserted:
 
 import argparse
 import importlib.util
+import io
 import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -74,7 +76,7 @@ SERVED = {
     "verify": 0,
     "detail": "",
     "fingerprint": "7D1AB7849C8A5D36BBC97ABFB578714EA9ADE20D47C8411515F9FC83E32211AB",
-    "not_after": "Dec 22 04:29:16 2026 GMT",
+    "not_after": "Dec 22 04:29:16 2027 GMT",
     "cn": "media.innotel.us",
     "sans": ["media.innotel.us"],
 }
@@ -461,8 +463,43 @@ class RenewTest(unittest.TestCase):
                  mock.patch.object(jtl, "npm_request", return_value=[]):
                 self.assertEqual(jtl.renew(args_for(tmp)), 1)
 
-    def test_a_certificate_without_a_key_cannot_be_installed(self):
-        """A Let's Encrypt-managed row keeps its material at the CA, not in the row."""
+    def test_a_lets_encrypt_row_reads_the_download_zip(self):
+        """A Let's Encrypt row keeps no key inline, but NPM still serves it as a ZIP."""
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("cert1.pem", CERTIFICATE_PEM)
+            archive.writestr("chain1.pem", CERTIFICATE_PEM)
+            archive.writestr("fullchain1.pem", CERTIFICATE_PEM)
+            archive.writestr("privkey1.pem", KEY_MATERIAL)
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata(tmp)
+            installed = {}
+
+            def fake_request(base, path, token=None, body=None, method="GET"):
+                return self.entries if path == "/api/nginx/certificates" else \
+                    {"id": 240, "provider": "letsencrypt",
+                     "expires_on": "2027-03-09T13:41:23.000Z"}
+
+            def fake_install(config_dir, pem, args):
+                installed["pem"] = pem.read_text()
+                return 0
+
+            with mock.patch.dict(os.environ, self.env), \
+                 mock.patch.object(jtl, "load_env"), \
+                 mock.patch.object(jtl, "npm_token", return_value="tok"), \
+                 mock.patch.object(jtl, "npm_request", side_effect=fake_request), \
+                 mock.patch.object(jtl, "npm_download", return_value=payload.getvalue()), \
+                 mock.patch.object(jtl, "install_pem", side_effect=fake_install):
+                self.assertEqual(jtl.renew(args_for(tmp)), 0)
+
+            self.assertIn(CERTIFICATE_PEM, installed["pem"])
+            self.assertIn(KEY_MATERIAL, installed["pem"])
+
+    def test_a_download_without_a_key_cannot_be_installed(self):
+        """If neither the row nor the download ZIP holds a key, that is a finding."""
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("cert1.pem", CERTIFICATE_PEM)
         with tempfile.TemporaryDirectory() as tmp:
             appdata(tmp)
 
@@ -473,7 +510,8 @@ class RenewTest(unittest.TestCase):
             with mock.patch.dict(os.environ, self.env), \
                  mock.patch.object(jtl, "load_env"), \
                  mock.patch.object(jtl, "npm_token", return_value="tok"), \
-                 mock.patch.object(jtl, "npm_request", side_effect=fake_request):
+                 mock.patch.object(jtl, "npm_request", side_effect=fake_request), \
+                 mock.patch.object(jtl, "npm_download", return_value=payload.getvalue()):
                 with self.assertRaises(jtl.CantTell):
                     jtl.renew(args_for(tmp))
 
