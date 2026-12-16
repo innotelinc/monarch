@@ -12,6 +12,14 @@ are written by hand and describe the behaviour change, not the commits.
 
 ### Fixed
 
+- **ClipBucket's system-info page no longer reports a PHP/database time
+  mismatch or an unreadable nginx configuration.** The entrypoint now writes
+  the container's `TZ` to PHP's FPM and CLI configuration, gives
+  `containeruser` ownership of `/var/log/nginx`, and hands over
+  `/run/nginx.pid` once nginx writes it. PHP and MariaDB therefore report the
+  same local time, and `nginx -T` as the web user succeeds and includes
+  `client_max_body_size 2M`.
+
 - **`jellyfin-tls.py --renew` reads Let's Encrypt certificates from the edge's
   download endpoint.** A certificate NPM manages through Let's Encrypt
   (`provider: letsencrypt`, the current `media.innotel.us` certificate #240)
@@ -24,6 +32,19 @@ are written by hand and describe the behaviour change, not the commits.
   that really has no key.
 
 ### Added
+
+- **Seerr offers Cerulean Authentik SSO beside Jellyfin sign-in.** The
+  `jellyseerr` service now runs the `seerr-team/seerr:preview-new-oidc` build.
+  `scripts/seerr-oidc.py --apply` creates/updates a dedicated `monarch-seerr`
+  Authentik application bound to `cerulean-platform`, adds its redirect URIs,
+  and writes `oidcLogin` + provider config into Seerr's `settings.json` (then
+  restarts the container). Jellyfin sign-in stays enabled.
+- **Recyclarr and Cleanuparr are part of the Monarch stack.** Recyclarr syncs
+  TRaSH Guides profiles to Sonarr/Radarr from configs monarch-init writes; the
+  nightly schedule then keeps them current. Cleanuparr is wired to Sonarr,
+  Radarr and Transmission and publishes `cleanuparr.<domain>` through a
+  Cerulean SSO gateway (`cleanuparr-sso`, host port 14015) with local login
+  bypassed only for trusted/private addresses.
 
 - **The proxy check asks the right question, and the deployment's currency is on
   the board.** `npm-proxy-hosts.py --check` now sends `GET /` with the row's

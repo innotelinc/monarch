@@ -13,15 +13,14 @@ own, and Seerr's settings page calls them exactly that:
     identity: the LDAP outpost resolves it against Authentik, and disabling a user
     in Authentik blocks their media login.
 
-Measured against the image this stack runs (`ghcr.io/seerr-team/seerr:latest`)
-rather than assumed: Seerr has **no OpenID Connect support** — no `openid` string
-in `server/`, `src/`, or its own OpenAPI document, and no OIDC environment
-variables in the compiled server. So it cannot join Cerulean Authentik directly
-the way Homarr does, and `server/routes/auth.ts` enforces the two methods above
-with plain checks (`if (!settings.main.localLogin)`). The public name is what
-Authentik fronts (`jellyseerr-sso`, port 14009), and this script is the other
-half: with local sign-in off, the only credential that opens Seerr is the one
-Authentik already manages.
+Seerr now runs the `seerr-team/seerr:preview-new-oidc` build, which adds an
+Authentik OIDC button beside the Jellyfin sign-in (`scripts/seerr-oidc.py`
+creates the `monarch-seerr` Authentik application and writes the provider into
+`settings.json`). This script keeps the third door — Seerr's own email/password
+store — switched off: `server/routes/auth.ts` enforces
+`if (!settings.main.localLogin)`, and with it false only the two Cerulean-backed
+methods (Jellyfin via the Authentik LDAP/SSO identity and Authentik OIDC) can
+open Seerr.
 
 `mediaServerLogin` is deliberately left alone. Turning it off too would leave a
 gateway that authenticates nobody into Seerr: the proxy proves an Authentik
@@ -109,6 +108,7 @@ def report(settings: dict) -> None:
     print(f"  applicationUrl      {settings.get('applicationUrl') or '(unset)'}")
     print(f"  localLogin          {local}   (email + password, Seerr's own store)")
     print(f"  mediaServerLogin    {media}   (the Jellyfin account: the Cerulean identity)")
+    print(f"  oidcLogin           {settings.get('oidcLogin')}   (Authentik SSO button; wired by seerr-oidc.py)")
 
 
 def main(argv: list[str] | None = None) -> int:

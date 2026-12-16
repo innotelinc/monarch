@@ -457,6 +457,7 @@ measured the same day.
 | `tv.monarch.innotel.us` | IPTV/EPG guide | 3011 → container 3000 | - |
 | `admin.monarch.innotel.us` | Nginx Proxy Manager admin (SSO-gated) | `docker:npm-edge-sso` → 4180 → UI :81 | - |
 | `req.monarch.innotel.us` | Jellyseerr request portal | 5055 | yes |
+| `cleanuparr.monarch.innotel.us` | Cleanuparr queue/file hygiene (SSO-gated) | 14015 | yes |
 | `subscribe.monarch.innotel.us` | shared subscribe portal (public landing page) | 3040 | - |
 
 (`api.monarch.innotel.us` was removed - **Magnate** at `subscribe.innotel.us`
@@ -1305,6 +1306,7 @@ still sign in:
 | App | What it keeps | Check | Repair |
 |-----|---------------|-------|--------|
 | Jellyseerr | `main.localLogin` — "Enable Local Sign-In": email and password, in Seerr's own store | `python3 scripts/seerr-login-methods.py --check` | `--apply` |
+| Jellyseerr | `main.oidcLogin` + `oidc.providers` — the Authentik SSO button beside Jellyfin | `python3 scripts/seerr-oidc.py --check` | `--apply` (creates/updates the `monarch-seerr` Authentik app and restarts Seerr) |
 | Jellyfin | accounts in Jellyfin's own database rather than the LDAP outpost | `python3 scripts/jellyfin-login-methods.py --check` | `--apply`, or declare it (`JELLYFIN_LOCAL_ACCOUNTS`) |
 
 Neither is configuration in this repo, which is why the two scripts exist rather

@@ -143,7 +143,7 @@ services:
     # (`release-12.4`; its own label reports org.opencontainers.image.version
     # 12.4); set JELLYFIN_IMAGE to move off it deliberately instead of by
     # surprise.
-    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:b8ffed79fd19428ef28a65773619c00ecf181c506e8ef6d7bf6005f51cacb8d2}
+    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:1473b5ebda5e5e756b21ee5f0785ab50d539ff0063eba5c9ba9b8b6d27e62a9f}
     labels:
       # The digest above is what makes the watch door predictable: Watchtower can
       # only update a container whose reference is a tag it can re-pull, and an
@@ -235,7 +235,10 @@ services:
   jellyseerr:
     <<: *common-keys
     container_name: jellyseerr
-    image: ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
+    # Seerr preview with native OIDC (Authentik SSO beside Jellyfin sign-in).
+    # Pinned by digest; scripts/seerr-oidc.py wires the Authentik provider and
+    # settings.json, and drift-check asserts the live login page offers it.
+    image: ghcr.io/seerr-team/seerr@sha256:2b714a6d17590b554d388d70adc6c4ea6507d9367c23eb42e4319693b55aa054
     init: true
     ports:
       # Loopback only: the <service>-sso gateway reaches the app over the
@@ -256,7 +259,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:9849e81aa101db2940e8dc32ed2b02fc17526609f862d770a5bdc8fbb6b72973
+    image: ghcr.io/hotio/sonarr@sha256:5109c2f0b9d085980443c38c636b649e461d5a732cbf954097591d4bf2f8206d
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -270,7 +273,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:70100117aa2ac6c47e3d2ab56f4ec25e7b139737f2082d48fb803985b1d63c5f
+    image: ghcr.io/hotio/radarr@sha256:58ab6945ec7fff65be992efac57ba66c651ebe670a74a5f732633a894ed93db6
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -284,7 +287,7 @@ services:
   lidarr:
     <<: *common-keys
     container_name: lidarr
-    image: ghcr.io/hotio/lidarr@sha256:dadddf412342d0abcc43166f39d9cea87f746cb216fa6eb9e505dea302a72c7f
+    image: ghcr.io/hotio/lidarr@sha256:e7514be032d16c86a85764c8b284db8c226fa9d575cc1a98f8f3817d50128f79
     ports:
       - 127.0.0.1:8686:8686
     volumes:
@@ -302,7 +305,7 @@ services:
     # which predates current Whisparr. (The original reason was qBittorrent
     # 5.2.x support; qBittorrent was replaced by Transmission on 2026-10-01,
     # but a frozen image is still a reason to stay on v2-develop.)
-    image: ghcr.io/hotio/whisparr@sha256:6b5a0a06d8aa478d0a77baa4b3d9527f4d65a5fa17258dc6a733465be600c781
+    image: ghcr.io/hotio/whisparr@sha256:9bfc68197e3993a4d0264175d7897911d084209efe48f6a007703091b609f58a
     ports:
       - 127.0.0.1:6969:6969
     volumes:
@@ -319,7 +322,7 @@ services:
   prowlarr:
     <<: *common-keys
     container_name: prowlarr
-    image: ghcr.io/hotio/prowlarr@sha256:d892ed84d84c44fd2313e273344abae11709758b6cef0ccc9df967ac13eb6778
+    image: ghcr.io/hotio/prowlarr@sha256:c178774008e480b4f6b0386062abee0ac1527d5602caf9b97dad2ec0891684ef
     ports:
       - 127.0.0.1:9696:9696
     volumes:
@@ -332,7 +335,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:7f48be948bb3fafbe4cff23ca61f86e580d546ec1259ddff304c8da7e2dc7ec6
+    image: ghcr.io/hotio/bazarr@sha256:984cf287084f4878bd4e4f7bb80859f3ddff960c25194b17f55a133b14fc49f3
     ports:
       - 127.0.0.1:6767:6767
     volumes:
@@ -525,6 +528,64 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /docker/appdata/requestrr:/root/config
+
+  ###############################################
+  # RECYCLARR - TRaSH Guides sync for Sonarr + Radarr
+  ###############################################
+  # One-shot-free server: keeps the Sonarr/Radarr quality profiles and custom
+  # formats aligned with TRaSH Guides. monarch-init writes /config/configs/*.yml
+  # from the live app API keys (Sonarr WEB-1080p, Radarr HD Bluray + WEB) and
+  # triggers a sync; the built-in schedule then runs nightly. The API/UI stays
+  # loopback-only - there is no public Recyclarr name.
+  recyclarr:
+    <<: *common-keys
+    container_name: recyclarr
+    image: ghcr.io/recyclarr/recyclarr@sha256:65ddc1e37d3c85c19ac2fc0aacffe02595c805264014754060c418c1bf431691
+    user: "1000:1000"
+    ports:
+      - 127.0.0.1:7982:7982
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: ${TZ:-America/New_York}
+      RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:-}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /docker/appdata/recyclarr:/config
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:7983/livez"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  ###############################################
+  # CLEANUPARR - queue/download hygiene + blocklists
+  ###############################################
+  # The public UI is gated by cleanuparr-sso (Cerulean Authentik). monarch-init
+  # creates the local admin record (required by the app) and enables the
+  # trusted-local-address bypass so the gateway is the only sign-in users see.
+  cleanuparr:
+    <<: *common-keys
+    container_name: cleanuparr
+    image: ghcr.io/cleanuparr/cleanuparr@sha256:cdfeff21366be8a1018b90af9e98467f555ace2b738a5a50961546bdf673c1f5
+    ports:
+      - 127.0.0.1:11011:11011
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: ${TZ:-America/New_York}
+      PORT: 11011
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /docker/appdata/cleanuparr:/config
+      - /data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:11011/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   ###############################################
   # FLARESOLVERR - Cloudflare Bypass
@@ -918,6 +979,9 @@ services:
       # signs in as. monarch-init records this in the invariants manifest;
       # scripts/seerr-owner.py reads it and swaps the two accounts to match.
       MONARCH_SEERR_OWNER: ${MONARCH_SEERR_OWNER:-dhunter}
+      # Recyclarr server API key (>=32 chars): init writes the Sonarr/Radarr
+      # configs and uses it to reload/queue the initial sync.
+      RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:-}
     command: ["python", "/init/init.py"]
     volumes:
       - ./init:/init:ro
@@ -1184,6 +1248,19 @@ services:
       OAUTH2_PROXY_UPSTREAMS: http://requestrr:4545
     ports:
       - "${REQUESTRR_SSO_PORT:-14013}:4180"
+
+  # Cleanuparr ships a local login only, so its public name runs through the
+  # shared oauth2-proxy gate with the cerulean-platform group; the app's own
+  # login is bypassed for private/loopback addresses (monarch-init sets it),
+  # leaving the gateway as the only door users see.
+  cleanuparr-sso:
+    <<: *sso-gateway
+    container_name: cleanuparr-sso
+    environment:
+      <<: *sso-env
+      OAUTH2_PROXY_UPSTREAMS: http://cleanuparr:11011
+    ports:
+      - "${CLEANUPARR_SSO_PORT:-14015}:4180"
 
   ###############################################
   # MONARCH CORE - one service for the whole media platform

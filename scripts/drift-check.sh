@@ -1231,6 +1231,95 @@ else
   say "ok: jellyseerr (initialized=$js_init, jellyfinLogin=$js_login)"
 fi
 
+# Seerr's Authentik OIDC button (the preview-new-oidc build). Judge the live
+# public settings, the provider + group binding, and settings.json together;
+# --check is read-only and never prints the client secret.
+seerr_oidc_out=$(python3 scripts/seerr-oidc.py --check 2>&1)
+seerr_oidc_code=$?
+if [ "$seerr_oidc_code" -eq 0 ]; then
+  say "ok: Seerr offers Authentik OIDC beside Jellyfin sign-in"
+elif [ "$seerr_oidc_code" -eq 2 ]; then
+  say "note: Seerr OIDC could not be judged (skipped) - $(printf '%s' "$seerr_oidc_out" | tail -1)"
+else
+  fail "jellyseerr: Authentik OIDC is not wired - run scripts/seerr-oidc.py --apply; see docs/operations.md"
+  printf '%s\n' "$seerr_oidc_out" | indent >&2
+fi
+
+# ───────────────────────────────────────────────────────────────────────────
+# Recyclarr (TRaSH Guides sync)
+# ───────────────────────────────────────────────────────────────────────────
+RC_KEY="${RECYCLARR_API_KEY:-}"
+rc_body=$(json_get "http://localhost:7982/api/v1/instances" -H "Authorization: Bearer $RC_KEY")
+if [ -z "$rc_body" ]; then
+  fail "recyclarr: /api/v1/instances unreachable or API key rejected on localhost:7982"
+else
+  rc_ok=$(echo "$rc_body" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    rows = {r.get('name','').lower(): r for r in d.get('instances', [])}
+    ok = all(n in rows and not rows[n].get('errors') and str(rows[n].get('status','')).lower() != 'leftout'
+             for n in ('sonarr', 'radarr'))
+    print('yes' if ok else 'no')
+except Exception:
+    print('no')
+" 2>/dev/null)
+  if [ "$rc_ok" = "yes" ]; then
+    say "ok: recyclarr (sonarr + radarr configs valid)"
+  else
+    fail "recyclarr: Sonarr/Radarr instances are missing or invalid - run monarch-init and check /docker/appdata/recyclarr/configs"
+  fi
+fi
+
+# ───────────────────────────────────────────────────────────────────────────
+# Cleanuparr (queue/download hygiene, gated by cleanuparr-sso)
+# ───────────────────────────────────────────────────────────────────────────
+CLN_PORT=$(manifest_val "['cleanuparr']['port']"); CLN_PORT=${CLN_PORT:-11011}
+cln_status=$(json_get "http://localhost:$CLN_PORT/api/auth/status")
+if [ -z "$cln_status" ]; then
+  fail "cleanuparr: /api/auth/status unreachable on localhost:$CLN_PORT"
+else
+  cln_ok=$(echo "$cln_status" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print('yes' if d.get('setupCompleted') and d.get('authBypassActive') else 'no')
+except Exception:
+    print('no')
+" 2>/dev/null)
+  cln_instances=""
+  for cln_svc in sonarr radarr; do
+    cln_cfg=$(json_get "http://localhost:$CLN_PORT/api/configuration/$cln_svc")
+    cln_one=$(echo "$cln_cfg" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    rows = d.get('instances') or []
+    ok = any(r.get('enabled') and str(r.get('url','')).startswith('http://') for r in rows)
+    print('yes' if ok else 'no')
+except Exception:
+    print('no')
+" 2>/dev/null)
+    [ "$cln_one" = "yes" ] || cln_ok=no
+    cln_instances="$cln_instances $cln_svc=$cln_one"
+  done
+  cln_dc=$(json_get "http://localhost:$CLN_PORT/api/configuration/download_client")
+  cln_dc_ok=$(echo "$cln_dc" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print('yes' if any(c.get('typeName') == 'Transmission' and c.get('enabled') and str(c.get('host','')).rstrip('/') == 'http://transmission:9091' and str(c.get('urlBase') or '').strip('/') == 'transmission' for c in d.get('clients') or []) else 'no')
+except Exception:
+    print('no')
+" 2>/dev/null)
+  [ "$cln_dc_ok" = "yes" ] || cln_ok=no
+  if [ "$cln_ok" = "yes" ]; then
+    say "ok: cleanuparr (setup + local-auth bypass + sonarr/radarr + Transmission)"
+  else
+    fail "cleanuparr: configuration drift (status ok=$cln_ok, instances:$cln_instances, transmission=$cln_dc_ok) - run monarch-init"
+  fi
+fi
+
 # ───────────────────────────────────────────────────────────────────────────
 # Bazarr (auth configured)
 # ───────────────────────────────────────────────────────────────────────────
@@ -1654,6 +1743,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
              flaresolverr iptv iptv-sso authentik-ldap \
              sonarr sonarr-sso radarr radarr-sso lidarr lidarr-sso \
              whisparr whisparr-sso bazarr bazarr-sso jellyseerr jellyseerr-sso \
+             recyclarr cleanuparr cleanuparr-sso \
              requestrr requestrr-sso sabnzbd sabnzbd-sso homarr \
              clipbucket clipbucket-sso landing | sort -u)
 

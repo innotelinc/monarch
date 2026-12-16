@@ -117,7 +117,9 @@ Main entry points (full table in [docs/operations.md](docs/operations.md)):
 | `monarch.<domain>` (apex) | Monarch landing page | Product page; the Homarr dashboard is `home.innotel.us` |
 | `media.<domain>` | Jellyfin | Streaming — movies, TV, music, live TV |
 | `auth.<domain>` | Authentik | SSO, user management, `paid_users` access group |
-| `req.<domain>` | Jellyseerr | Request portal (connected to Radarr/Sonarr) |
+| `req.<domain>` | Jellyseerr | Request portal (connected to Radarr/Sonarr; Jellyfin + Authentik OIDC sign-in) |
+| `cleanuparr.<domain>` | Cleanuparr | Queue/download cleanup and blocklists (Cerulean SSO) |
+| localhost:7982 | Recyclarr | TRaSH Guides sync for Sonarr/Radarr (internal API) |
 | `tv.<domain>` | IPTV guide | XMLTV EPG for Jellyfin Live TV |
 | `admin.<domain>` | NPM admin | Reverse proxy + wildcard SSL |
 | localhost:8002 / 8003 | monarch-recs / monarch-health | AI recommendations + health analytics (internal APIs) |
@@ -137,6 +139,7 @@ in its UI):
 | App | What it would otherwise keep | Command |
 |---|---|---|
 | Jellyseerr | `localLogin` — an email-and-password store Seerr owns | `scripts/seerr-login-methods.py --check` / `--apply` |
+| Jellyseerr | OIDC provider/settings for the Authentik login button | `scripts/seerr-oidc.py --check` / `--apply` |
 | Jellyseerr | whose account is the **Owner** (`user.id === 1` — the badge, and the right to grant admin) | `scripts/seerr-owner.py --check` / `--apply` |
 | Jellyfin | accounts in Jellyfin's own database rather than the LDAP outpost | `scripts/jellyfin-login-methods.py --check` / `--apply` |
 

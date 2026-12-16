@@ -106,6 +106,7 @@ SUBDOMAINS = [
     ("requestrr", "requestrr.{base}"),
     ("clipbucket", "tube.innotel.us"),
     ("iptv", "tv.{base}"),
+    ("cleanuparr", "cleanuparr.{base}"),
 ]
 
 # The names that publish the app's own sign-in page instead of gating it
@@ -168,6 +169,8 @@ LAN_ONLY_PORTS = [
     ("clipbucket", 8098),
     ("iptv", 3011),
     ("requestrr", 4545),
+    ("cleanuparr", 11011),
+    ("recyclarr", 7982),
 ]
 
 # The shared oauth2-proxy session store (see the npm repo's compose.cerulean.yml)
@@ -520,7 +523,15 @@ def sso_login(client, cfg, app, username, allow_idp_denial=False):
         if component == "xak-flow-redirect":
             break
         if component == "ak-stage-identification":
-            payload, label = {"uid_field": username}, "username"
+            payload = {"uid_field": username}
+            if stage.get("password_fields"):
+                # Newer Authentik folds the password field into the
+                # identification stage; sending only the username just
+                # re-renders the stage with "Failed to authenticate."
+                payload["password"] = cfg.password
+                label = "username + password"
+            else:
+                label = "username"
         elif component == "ak-stage-password":
             payload, label = {"password": cfg.password}, "password"
         else:
