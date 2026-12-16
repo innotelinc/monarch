@@ -23,8 +23,18 @@ else
     fi
 fi
 
-# Adjust permissions for the new user
-mkdir -p /srv/http/clipbucket /var/lib/nginx && chown -R ${USER_NAME}:${USER_NAME} /srv/http/clipbucket /run/php
+# PHP must use the same timezone as MariaDB (the container's TZ), or ClipBucket's
+# system-info page reports a PHP/database date discrepancy.
+PHP_TZ="${TZ:-UTC}"
+for sapi in fpm cli; do
+    mkdir -p "/etc/php/${PHP_VERSION}/${sapi}/conf.d"
+    printf 'date.timezone = %s\n' "${PHP_TZ}" > "/etc/php/${PHP_VERSION}/${sapi}/conf.d/99-monarch-timezone.ini"
+done
+
+# Adjust permissions for the new user. /var/log/nginx is included because the
+# app (PHP, as ${USER_NAME}) runs `nginx -T` to read client_max_body_size, and
+# nginx opens its logs while testing the configuration.
+mkdir -p /srv/http/clipbucket /var/lib/nginx /var/log/nginx && chown -R ${USER_NAME}:${USER_NAME} /srv/http/clipbucket /run/php /var/log/nginx
 
 if [ "${INSTALL_MARIADB}" = "true" ]; then
     mkdir -p /var/lib/mysql /run/mysqld && chown -R ${USER_NAME}:${USER_NAME} /var/lib/mysql /run/mysqld /usr/lib/mysql
@@ -120,6 +130,18 @@ fi
 echo "Starting Nginx..."
 nginx -g "daemon off;" &
 nginx_pid=$!
+
+# `nginx -T` (run by ClipBucket's PHP as ${USER_NAME}) opens the pid file too,
+# so let that user own it once the master process has written it.
+timeout=50
+elapsed=0
+while [ ! -e /run/nginx.pid ] && [ ${elapsed} -lt ${timeout} ]; do
+  sleep 0.1
+  elapsed=$((elapsed + 1))
+done
+if [ -e /run/nginx.pid ]; then
+  chown ${USER_NAME}:${USER_NAME} /run/nginx.pid
+fi
 
 echo "========================================="
 echo "All services started successfully!"
