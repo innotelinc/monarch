@@ -143,7 +143,7 @@ services:
     # (`release-12.4`; its own label reports org.opencontainers.image.version
     # 12.4); set JELLYFIN_IMAGE to move off it deliberately instead of by
     # surprise.
-    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:1473b5ebda5e5e756b21ee5f0785ab50d539ff0063eba5c9ba9b8b6d27e62a9f}
+    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:31b3e3b3740b8fbd144c0f65fe12fec4bf7b2f8d0b2aab73b78a38f13fe08758}
     labels:
       # The digest above is what makes the watch door predictable: Watchtower can
       # only update a container whose reference is a tag it can re-pull, and an
@@ -259,7 +259,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:5109c2f0b9d085980443c38c636b649e461d5a732cbf954097591d4bf2f8206d
+    image: ghcr.io/hotio/sonarr@sha256:c7e3d467a848e275676de676897a3bf2776633e553c599e8b89be24dacc8cc4a
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -273,7 +273,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:58ab6945ec7fff65be992efac57ba66c651ebe670a74a5f732633a894ed93db6
+    image: ghcr.io/hotio/radarr@sha256:c6d4c1853275535a6562bd83885d87201a879657670dcd9cec8686c8a918e45f
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -287,7 +287,7 @@ services:
   lidarr:
     <<: *common-keys
     container_name: lidarr
-    image: ghcr.io/hotio/lidarr@sha256:e7514be032d16c86a85764c8b284db8c226fa9d575cc1a98f8f3817d50128f79
+    image: ghcr.io/hotio/lidarr@sha256:3b6ea233553abab7754b9595a3e6f5feb10ebc10dade33663896aa6091aa4fc1
     ports:
       - 127.0.0.1:8686:8686
     volumes:
@@ -305,7 +305,7 @@ services:
     # which predates current Whisparr. (The original reason was qBittorrent
     # 5.2.x support; qBittorrent was replaced by Transmission on 2026-10-01,
     # but a frozen image is still a reason to stay on v2-develop.)
-    image: ghcr.io/hotio/whisparr@sha256:9bfc68197e3993a4d0264175d7897911d084209efe48f6a007703091b609f58a
+    image: ghcr.io/hotio/whisparr@sha256:ddf83762baa0ff65e3c491b08c26cd237aa18faeb9d7f18152ad195c11aa1393
     ports:
       - 127.0.0.1:6969:6969
     volumes:
@@ -322,7 +322,7 @@ services:
   prowlarr:
     <<: *common-keys
     container_name: prowlarr
-    image: ghcr.io/hotio/prowlarr@sha256:c178774008e480b4f6b0386062abee0ac1527d5602caf9b97dad2ec0891684ef
+    image: ghcr.io/hotio/prowlarr@sha256:5030b5d961afbe9029153b1e12d25fb837b6bff7c52ffabad645876f4601af19
     ports:
       - 127.0.0.1:9696:9696
     volumes:
@@ -335,7 +335,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:984cf287084f4878bd4e4f7bb80859f3ddff960c25194b17f55a133b14fc49f3
+    image: ghcr.io/hotio/bazarr@sha256:9cd94862593bdf0ea96e1a32008e41de6b50a36a5fedc9428e2af76135abb0fb
     ports:
       - 127.0.0.1:6767:6767
     volumes:
