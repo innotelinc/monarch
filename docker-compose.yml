@@ -143,7 +143,7 @@ services:
     # (`release-12.4`; its own label reports org.opencontainers.image.version
     # 12.4); set JELLYFIN_IMAGE to move off it deliberately instead of by
     # surprise.
-    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:31b3e3b3740b8fbd144c0f65fe12fec4bf7b2f8d0b2aab73b78a38f13fe08758}
+    image: ${JELLYFIN_IMAGE:-ghcr.io/hotio/jellyfin@sha256:2bcccbeeaa2e9dbe0de461749cfc871369519017a308fdbf0c83bc3cd75f26a1}
     labels:
       # The digest above is what makes the watch door predictable: Watchtower can
       # only update a container whose reference is a tag it can re-pull, and an
@@ -259,7 +259,7 @@ services:
   sonarr:
     <<: *common-keys
     container_name: sonarr
-    image: ghcr.io/hotio/sonarr@sha256:c7e3d467a848e275676de676897a3bf2776633e553c599e8b89be24dacc8cc4a
+    image: ghcr.io/hotio/sonarr@sha256:33711af48cae83df5ca3013c22dbc84cfd0cc99afa89ee135ae8e664ab1778e4
     ports:
       - 127.0.0.1:8989:8989
     volumes:
@@ -273,7 +273,7 @@ services:
   radarr:
     <<: *common-keys
     container_name: radarr
-    image: ghcr.io/hotio/radarr@sha256:c6d4c1853275535a6562bd83885d87201a879657670dcd9cec8686c8a918e45f
+    image: ghcr.io/hotio/radarr@sha256:046c4bd676454fdca55d3f92dc905d5ef19008afe15bac76ef079ccff266287f
     ports:
       - 127.0.0.1:7878:7878
     volumes:
@@ -287,7 +287,7 @@ services:
   lidarr:
     <<: *common-keys
     container_name: lidarr
-    image: ghcr.io/hotio/lidarr@sha256:3b6ea233553abab7754b9595a3e6f5feb10ebc10dade33663896aa6091aa4fc1
+    image: ghcr.io/hotio/lidarr@sha256:832ca37d3f57136f8274e90b9b9e82183c6e303ffa1f3e3cc8ccbaf25a74e87e
     ports:
       - 127.0.0.1:8686:8686
     volumes:
@@ -305,7 +305,7 @@ services:
     # which predates current Whisparr. (The original reason was qBittorrent
     # 5.2.x support; qBittorrent was replaced by Transmission on 2026-10-01,
     # but a frozen image is still a reason to stay on v2-develop.)
-    image: ghcr.io/hotio/whisparr@sha256:ddf83762baa0ff65e3c491b08c26cd237aa18faeb9d7f18152ad195c11aa1393
+    image: ghcr.io/hotio/whisparr@sha256:cdd8473f1d101eac95a7b93d307be32026b8c899b7dcd8c71cd57b0b16ce7b61
     ports:
       - 127.0.0.1:6969:6969
     volumes:
@@ -322,7 +322,7 @@ services:
   prowlarr:
     <<: *common-keys
     container_name: prowlarr
-    image: ghcr.io/hotio/prowlarr@sha256:5030b5d961afbe9029153b1e12d25fb837b6bff7c52ffabad645876f4601af19
+    image: ghcr.io/hotio/prowlarr@sha256:0ea511af7ffc4bd7bccf20f59c28bb79cf60dbc692e41ebe370dc24271ec9148
     ports:
       - 127.0.0.1:9696:9696
     volumes:
@@ -335,7 +335,7 @@ services:
   bazarr:
     <<: *common-keys
     container_name: bazarr
-    image: ghcr.io/hotio/bazarr@sha256:9cd94862593bdf0ea96e1a32008e41de6b50a36a5fedc9428e2af76135abb0fb
+    image: ghcr.io/hotio/bazarr@sha256:6d4e1e3c1bb63cb910d969b74394af8f3db238e20a785b808c9639173612e5e8
     ports:
       - 127.0.0.1:6767:6767
     volumes:
@@ -803,7 +803,7 @@ services:
   authentik-ldap:
     <<: *common-keys
     container_name: authentik-ldap
-    image: ghcr.io/goauthentik/ldap:2026.11.0
+    image: ghcr.io/goauthentik/ldap:2026.11.1
     environment:
       # The public door: NPM terminates TLS for auth.innotel.us on 443 and fronts
       # the core on :9000. Pinning the name to the edge keeps the outpost off a
