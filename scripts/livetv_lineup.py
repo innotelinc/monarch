@@ -728,8 +728,10 @@ def render(entries: list[dict], numbers: dict[int, str], order: list[int], group
             f'tvg-chno="{numbers[index]}"',
             f'group-title="{label}"',
         ]
-        if attrs.get("tvg-logo"):
-            bits.append(f'tvg-logo="{attrs["tvg-logo"]}"')
+        # Channel logos are dropped on purpose. Jellyfin's Refresh Guide tries to
+        # download every channel's image; with 1600 channels a few dead logo hosts
+        # stall the refresh for tens of minutes. Names and numbers are enough for
+        # the guide, and the stream still keeps its playback headers.
         # The upstream file may need these to answer at all (p13, for example,
         # only serves CNN with a referrer). Dropping them while renumbering is
         # how a channel that plays in the source playlist stops playing here.
@@ -760,6 +762,13 @@ def renumber_guide(xml_text: str, mapping: dict[str, list[tuple[str, str]]]) -> 
     programmes = root.findall("programme")
     for element in channels + programmes:
         root.remove(element)
+
+    # Do not send channel logo URLs to Jellyfin. It fetches each one during a guide
+    # refresh, and dead logo hosts are what made a 1600-channel refresh run for
+    # tens of minutes. Programme data and numbers are untouched.
+    for channel in channels:
+        for icon in channel.findall("icon"):
+            channel.remove(icon)
 
     numbered: list[tuple[tuple[float, str], ET.Element]] = []
     for channel in channels:

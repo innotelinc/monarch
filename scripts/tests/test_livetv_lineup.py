@@ -290,11 +290,23 @@ class Rendering(unittest.TestCase):
         self.assertIn('http-referrer="https://usnewson.com"', text)
         self.assertIn('http-user-agent="Monarch/1"', text)
 
+    def test_channel_logos_are_dropped_from_the_dial(self) -> None:
+        # Jellyfin downloads every tvg-logo during Refresh Guide; dead logo hosts
+        # stalled a 1600-channel refresh for tens of minutes.
+        stream = entry("A&E Crime 360", "AETV.us@SD")
+        stream["attrs"]["tvg-logo"] = "https://dead.example/aetv.png"
+        lineup_mod.plan([stream], LINEUP)
+        numbers = lineup_mod.dial_numbers([stream])
+        lineup_mod.assign_guide_ids([stream], numbers)
+        text = lineup_mod.render([stream], numbers, [0], "Cable channels")
+        self.assertNotIn("tvg-logo", text)
+        self.assertIn('tvg-chno="37"', text)
+
 
 GUIDE = """<?xml version="1.0" encoding="UTF-8"?>
 <tv>
   <channel id="Unmatched.us@SD"><display-name>Unmatched Channel</display-name></channel>
-  <channel id="AETV.us@SD"><display-name>Crime 360</display-name></channel>
+  <channel id="AETV.us@SD"><display-name>Crime 360</display-name><icon src="https://dead.example/aetv.png" /></channel>
   <channel id="QVC.us@SD"><display-name>QVC</display-name></channel>
   <programme start="20260919200000 +0000" stop="20260919210000 +0000" channel="AETV.us@SD">
     <title>Forensic Files</title>
@@ -327,6 +339,9 @@ class Guide(unittest.TestCase):
         channel = next(c for c in self.root.findall("channel") if c.get("id") == "QVC.us@SD.58")
         self.assertEqual(channel.findtext("display-name"), "58 QVC")
         self.assertEqual(channel.findtext("lcn"), "58")
+
+    def test_channel_logos_are_dropped_from_the_guide(self) -> None:
+        self.assertEqual(self.root.findall("channel/icon"), [])
 
     def test_a_channel_with_no_number_keeps_its_name(self) -> None:
         channel = next(c for c in self.root.findall("channel") if c.get("id") == "Unmatched.us@SD")
