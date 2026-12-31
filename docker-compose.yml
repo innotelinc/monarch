@@ -774,6 +774,10 @@ services:
     volumes:
       - clipbucket_db:/var/lib/mysql
       - clipbucket_files:/srv/http/clipbucket
+      # Read-only view of the Jellyfin library: the catalogue media are
+      # symlinks to /data/media/... so ClipBucket serves the same files
+      # without copying or re-encoding them.
+      - /data/media:/data/media:ro
 
   ###############################################
   # AUTHENTIK - Identity via Cerulean (shared auth & trust stack)

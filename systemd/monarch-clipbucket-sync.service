@@ -41,7 +41,7 @@ ExecStart=/usr/bin/python3 scripts/clipbucket-sync.py --apply
 # The script path is relative to WorkingDirectory, which install-monarch.sh
 # rewrites to the install target; only that line has to change per host.
 # The first run on a cold stack imports everything; later ones are a walk.
-# Media is hardlinked and only thumbnails are generated, but a cold run on a
+# Media is symlinked and only thumbnails are generated, but a cold run on a
 # loaded host can still take minutes. Give it a day; the timer does not start
 # a second run while this unit is active.
 TimeoutStartSec=86400s

@@ -235,8 +235,8 @@ is, on `monarch-clipbucket-sync.timer` (every two minutes, installed by
 command somebody has to remember, and it only asks one direction of drift — it
 never examines a row whose source is *gone*, so a film deleted in Jellyfin stays
 listed here and `--check` still says `in sync`. The sync also **deletes** those
-items — rows, thumbnails and the media hardlink, which matters because leaving
-it would otherwise keep a deleted film's bytes alive — and gates the
+items — rows, thumbnails and the media symlink, which matters because leaving
+it would otherwise keep a dead link — and gates the
 import on a fingerprint of the library, so a run that changed nothing costs a
 directory walk.
 
@@ -257,13 +257,15 @@ them to hand-editing:
 the show name as a tag so a series is reachable as a set. An mp4 on disk with no
 row is invisible.
 - **A playable file** at `files/videos/imported/<file_name>-<quality>.mp4` with
-  `video_files` set to that quality. The file is a **hardlink** to the Jellyfin
-  library file — no copy, no remux, no re-encode. The name is not decoration:
-  `get_video_files()` *builds* it from the row and `update_video_files()` parses
-  the quality back out of the directory listing, so a bare `<file_name>.mp4` is
-  read as a resolution and the player then asks for a file that was never
-  written. `--apply` also sets `cb_config.stay_mp4=yes`, so ClipBucket bypasses
-  its own conversion and keeps uploads as they are.
+  `video_files` set to that quality. The file is a **symlink** to the Jellyfin
+  library file — no copy, no remux, no re-encode. The compose stack mounts
+  `/data/media` read-only into the ClipBucket container at the same path so
+  nginx can serve the target. The name is not decoration: `get_video_files()`
+  *builds* it from the row and `update_video_files()` parses the quality back
+  out of the directory listing, so a bare `<file_name>.mp4` is read as a
+  resolution and the player then asks for a file that was never written.
+  `--apply` also sets `cb_config.stay_mp4=yes`, so ClipBucket bypasses its own
+  conversion and keeps uploads as they are.
 - **The card's thumbnails** — the five `num_thumbs` frames the app itself would
   generate, at the five resolutions `VideoThumbs` declares, with the app's own
   ffmpeg command and `cb_video_image`/`cb_video_thumb` rows behind them. A row
@@ -280,25 +282,25 @@ container user cannot read is listed fine and answered 403). It needs no
 `ffmpeg`, so the media host is judged on what it actually serves; `drift-check`
 runs it after the catalogue check.
 
-**Every video is a hardlink to Jellyfin's file — never a copy, never re-encoded.**
-The media root and ClipBucket's docker volume share a filesystem (`/data/media`
-and the file volume on `tank`), so `--apply` puts one hardlink per item at
-`files/videos/imported/<file_name>-<quality>.mp4`. That costs zero extra bytes
-and zero ffmpeg encoding runs; ClipBucket's nginx serves the same inode Jellyfin
-plays. If the hardlink cannot be made (the paths are on different filesystems),
-`--apply` fails with that reason instead of copying. The catalogue name ends in
-`.mp4` because that is what ClipBucket's player builds, but the link keeps the
-source's container and codecs, so playability follows the client's decoders
-exactly as with Jellyfin direct play.
+**Every video is a symlink to Jellyfin's file — never a copy, never re-encoded.**
+`--apply` puts one symlink per item at
+`files/videos/imported/<file_name>-<quality>.mp4` pointing at the source under
+`/data/media/...`. That costs zero extra bytes and zero ffmpeg encoding runs;
+ClipBucket's nginx serves the same file Jellyfin reads (the compose stack mounts
+`/data/media` read-only into the clipbucket container for this). If the symlink
+cannot be created, `--apply` fails with that reason instead of copying. The
+catalogue name ends in `.mp4` because that is what ClipBucket's player builds,
+but the link keeps the source's container and codecs, so playability follows
+the client's decoders exactly as with Jellyfin direct play.
 
-A hardlinked file has **two names**: deleting the video in ClipBucket removes
-one name and leaves the library's file intact, while anything that rewrote the
-catalogue's file *in place* would rewrite the library's too — which is why
-nothing may be asked to modify `files/videos/imported/`, and why the tool only
-ever replaces a file it wrote itself. `--check` treats any catalogue file that
-is not a hardlink to its source as drift; `--apply` removes the old remux copies
-an earlier version of the tool made and replaces them with hardlinks, freeing
-their disk space.
+A symlink is **a second name**, not a second copy: deleting the video in
+ClipBucket removes only the symlink and leaves the library's file intact, while
+anything that rewrote the catalogue's file *in place* would rewrite the
+library's too — which is why nothing may be asked to modify
+`files/videos/imported/`, and why the tool only ever replaces a file it wrote
+itself. `--check` treats any catalogue file that is not a link to its source as
+drift; `--apply` removes the old remux copies an earlier version of the tool
+made and replaces them with symlinks, freeing their disk space.
 
 **The consequence is worth stating plainly:** HEVC items play where the client
 decodes HEVC (Chrome/Safari/Edge on modern hardware) and **not in Firefox**, and
@@ -336,7 +338,7 @@ because the printed value goes with the terminal. `.56`'s is set there now.
 
 `--apply` only links files and writes thumbnails now, so a run is quick; a
 catalogue file that is a full copy (left by the earlier remuxing importer) shows
-as drift in `--check` and is replaced by a hardlink on the next `--apply`.
+as drift in `--check` and is replaced by a symlink on the next `--apply`.
 
 The legacy billing API on `.72` is **RETIRED** — do not migrate it. Magnate
 subscribe.innotel.us is the single billing platform for the entire Innotel

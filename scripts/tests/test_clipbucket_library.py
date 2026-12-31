@@ -184,7 +184,7 @@ class QualityLabels(unittest.TestCase):
 
 
 class MediaLink(unittest.TestCase):
-    """The only media operation: a hardlink to the Jellyfin library file."""
+    """The only media operation: a symlink to the Jellyfin library file."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -208,12 +208,13 @@ class MediaLink(unittest.TestCase):
     def dest(self) -> str:
         return os.path.join(self.videos, cl.media_name(self.item.file_name, 1080))
 
-    def test_an_mkv_is_hardlinked_without_running_ffmpeg(self):
+    def test_an_mkv_is_symlinked_without_running_ffmpeg(self):
         with mock.patch.object(cl, "run", side_effect=AssertionError("ffmpeg ran")):
             note, quality = cl.materialise_media(self.item, self.facts, self.videos)
         self.assertEqual(quality, 1080)
-        self.assertIn("hardlinked", note)
-        self.assertTrue(os.path.samefile(self.dest, self.source))
+        self.assertIn("symlinked", note)
+        self.assertTrue(os.path.islink(self.dest))
+        self.assertEqual(os.path.realpath(self.dest), os.path.realpath(self.source))
         with open(self.dest, "rb") as fh:
             self.assertEqual(fh.read(), b"library bytes")
 
@@ -222,15 +223,16 @@ class MediaLink(unittest.TestCase):
         inode = os.stat(self.dest).st_ino
         note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
         self.assertEqual(note, "already linked")
+        self.assertTrue(os.path.islink(self.dest))
         self.assertEqual(os.stat(self.dest).st_ino, inode)
 
-    def test_an_old_copy_is_replaced_by_a_hardlink(self):
+    def test_an_old_copy_is_replaced_by_a_symlink(self):
         os.makedirs(self.videos)
         with open(self.dest, "wb") as fh:
             fh.write(b"the old remux")
         note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
         self.assertIn("replaced a copy", note)
-        self.assertTrue(os.path.samefile(self.dest, self.source))
+        self.assertTrue(os.path.islink(self.dest))
         with open(self.dest, "rb") as fh:
             self.assertEqual(fh.read(), b"library bytes")
 
@@ -242,25 +244,25 @@ class MediaLink(unittest.TestCase):
         note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
         self.assertFalse(os.path.exists(stale))
         self.assertIn("stale", note)
-        self.assertTrue(os.path.samefile(self.dest, self.source))
+        self.assertTrue(os.path.islink(self.dest))
 
-    def test_a_failed_hardlink_is_an_error_not_a_copy(self):
+    def test_a_failed_symlink_is_an_error_not_a_copy(self):
         with mock.patch.object(
-            cl.os, "link", side_effect=OSError(18, "Invalid cross-device link")
+            cl.os, "symlink", side_effect=OSError(1, "Operation not permitted")
         ):
             with self.assertRaises(cl.ImportError_):
                 cl.materialise_media(self.item, self.facts, self.videos)
-        self.assertFalse(os.path.exists(self.dest))
+        self.assertFalse(os.path.lexists(self.dest))
 
-    def test_a_copy_is_drift_and_a_hardlink_is_not(self):
+    def test_a_copy_is_drift_and_a_symlink_is_not(self):
         os.makedirs(self.videos)
         with open(self.dest, "wb") as fh:
             fh.write(b"copy")
         why = cl.media_is_faithful(self.item, self.videos)
         self.assertIn("copy", why)
-        self.assertIn("hardlink", why)
+        self.assertIn("symlink", why)
         os.remove(self.dest)
-        os.link(self.source, self.dest)
+        os.symlink(self.source, self.dest)
         self.assertEqual(cl.media_is_faithful(self.item, self.videos), "")
 
 

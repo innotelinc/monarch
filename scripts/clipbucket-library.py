@@ -19,28 +19,29 @@ Two things make this less obvious than "copy the files in":
    `files/videos/` is invisible; a row without its file is a dead link; a row
    without its thumbnail is a card with a broken image. So this tool writes all
    three, or none.
-2. **The files are linked, never copied.** The media root and the docker
-   volume share a filesystem, so every movie and episode is a **hardlink**: zero
-   extra bytes, no remux, no re-encode, no second copy to keep in step with
-   Jellyfin. ClipBucket serves the same inode Jellyfin reads. Because the link
-   keeps the source's container and codecs, playability follows the client's
-   decoders exactly as Jellyfin direct play does; **the HEVC count is reported**
-   (by `--check` and by `--apply`) so the limitation is a recorded number rather
-   than a surprise.
+2. **The files are symlinked, never copied.** Every movie and episode is a
+   **symlink** from `files/videos/...` to the file under `/data/media`, which the
+   compose stack mounts read-only into the ClipBucket container at the same
+   path: zero extra bytes, no remux, no re-encode, no second copy to keep in
+   step with Jellyfin. ClipBucket serves the same file Jellyfin reads. Because
+   the link keeps the source's container and codecs, playability follows the
+   client's decoders exactly as Jellyfin direct play does; **the HEVC count is
+   reported** (by `--check` and by `--apply`) so the limitation is a recorded
+   number rather than a surprise.
 
 WHAT IT DOES
 ------------
 For every movie and TV episode it can recognise under the media root:
 
-* **Media** — a hardlink at
-  `files/videos/<MEDIA_DIR>/<file_name>-<quality>.mp4` with
-  `cb_video.video_files` set to that quality, which is the name the app's own
-  `get_video_files()` builds and `update_video_files()` parses back. Every
-  source is linked, whatever its container or codec: no copy, no remux, no
-  re-encode. If the hardlink cannot be made (the library and the file volume are
-  on different filesystems) `--apply` fails with that reason rather than
-  copying. The source library's bytes are never modified; a file this tool
-  wrote under a name it no longer uses is *unlinked*, never a library file.
+* **Media** — a symlink at
+  `files/videos/<MEDIA_DIR>/<file_name>-<quality>.mp4` pointing at the source
+  under `/data/media`, with `cb_video.video_files` set to that quality, which is
+  the name the app's own `get_video_files()` builds and `update_video_files()`
+  parses back. Every source is linked, whatever its container or codec: no copy,
+  no remux, no re-encode. If the symlink cannot be made `--apply` fails with
+  that reason rather than copying. The source library's bytes are never
+  modified; a file this tool wrote under a name it no longer uses is *unlinked*,
+  never a library file.
 * **Thumbnails** — the five the app itself would generate (`num_thumbs`), each
   at the five resolutions `VideoThumbs::$resolution_setting` declares, named by
   `VideoThumbs::getThumbName()` and inserted into `cb_video_image` /
@@ -317,7 +318,7 @@ def stale_media(videos_dir: str, file_name: str, keep: str) -> list[str]:
     runs (which is how the first version of this script got it wrong — a bare
     `<file_name>.mp4` is read by `update_video_files` as a *resolution*, and the
     player then asks for a second file that was never written). Removing the
-    stale name is safe: a hardlink to the source library does not take the
+    stale name is safe: a symlink to the source library does not take the
     library's file with it.
     """
     if not os.path.isdir(videos_dir):
@@ -1021,7 +1022,7 @@ class Report:
     missing_thumbs: list[str]
     missing_collections: list[str]
     unparsed: list[str]
-    # Present and playable, but a full copy instead of a hardlink to its
+    # Present and playable, but a full copy instead of a symlink to its
     # source: what an earlier version of this tool wrote when it remuxed or
     # re-encoded. Its own category because "the file is missing" is a different
     # repair from "the file is a duplicate", and because a check that stayed
@@ -1054,14 +1055,15 @@ def missing_thumbs(thumb_dir: str, file_name: str, num_thumbs: int) -> list[str]
 
 
 def media_is_faithful(item: Item, videos: str) -> str:
-    """Why this item's catalogue file is not a hardlink to its source.
+    """Why this item's catalogue file is not a symlink to its source.
 
-    Empty when every app-named file for the item is the source's own inode.
-    This is the read-only half of the rule the apply path enforces through
-    `materialise_media`: a copy or remux (even one with the source's codec) is
-    drift under the link-only model, because it costs space and is a second set
-    of bytes to keep in step with Jellyfin. Judged by inode, not by codec, so
-    the check is cheap and cannot mistake a faithful-looking copy for a link.
+    Empty when every app-named file for the item resolves to the source's own
+    inode. This is the read-only half of the rule the apply path enforces
+    through `materialise_media`: a copy or remux (even one with the source's
+    codec) is drift under the link-only model, because it costs space and is a
+    second set of bytes to keep in step with Jellyfin. Judged by inode, not by
+    codec, so the check is cheap and cannot mistake a faithful-looking copy for
+    a link.
     """
     app_named = [n for n in media_files(videos, item.file_name) if MEDIA_NAME_RE.match(n)]
     if not app_named:
@@ -1075,8 +1077,8 @@ def media_is_faithful(item: Item, videos: str) -> str:
     if all(linked):
         return ""
     if any(linked):
-        return "it has extra media copies beside its hardlink to the source"
-    return "its catalogue file is a copy, not a hardlink to the source library file"
+        return "it has extra media copies beside its symlink to the source"
+    return "its catalogue file is a copy, not a symlink to the source library file"
 
 
 def catalogue_state(items: list[Item], facts: dict) -> tuple[dict[str, int], dict[str, int]]:
@@ -1147,7 +1149,7 @@ def describe(report: Report, stream) -> None:
     for entry in report.copies:
         print(
             f"  copy         {entry} — re-run --apply to replace it with a "
-            f"hardlink to the source library file",
+            f"symlink to the source library file",
             file=stream,
         )
     for name in report.missing_thumbs:
@@ -1170,7 +1172,7 @@ def hevc_line(count: int) -> str:
     return (
         f"clipbucket-library: {count} item(s) carry HEVC — the linked file plays "
         "where the client decodes HEVC (Safari, Edge, HEVC-capable Chrome) and not "
-        "in Firefox. Nothing here re-encodes or copies; the source file is linked as it is"
+        "in Firefox. Nothing here re-encodes or copies; the source file is symlinked as it is"
     )
 
 
@@ -1196,7 +1198,7 @@ def hevc_sources(items: list[Item]) -> int:
 
 
 def _same_file(path: str, other: str) -> bool:
-    """True when both paths name the same inode (a hardlink or the same file)."""
+    """True when both paths resolve to the same file."""
     try:
         return os.path.samefile(path, other)
     except OSError:
@@ -1204,14 +1206,15 @@ def _same_file(path: str, other: str) -> bool:
 
 
 def materialise_media(item: Item, source_facts: dict, videos_dir: str) -> tuple[str, int]:
-    """Hardlink the source library file into `videos_dir`. Returns (note, quality).
+    """Symlink the source library file into `videos_dir`. Returns (note, quality).
 
-    No ffmpeg runs here and no bytes are copied: the media root and the docker
-    volume share a filesystem, so the catalogue file and Jellyfin's file are one
-    inode with two names. A destination that is not that inode (an old remux
-    copy) is removed and replaced by the hardlink; replacing it frees the copy's
-    bytes. If `os.link` fails there is no copy fallback — the error goes back to
-    the caller, because a silent copy is exactly the double storage this avoids.
+    No ffmpeg runs here and no bytes are copied: the catalogue file is a symlink
+    to `/data/media/...`, which the compose stack mounts read-only at the same
+    path inside the ClipBucket container, so ClipBucket and Jellyfin read one
+    file. A destination that is not a link to that source (an old remux copy) is
+    removed and replaced by the symlink; replacing it frees the copy's bytes. If
+    `os.symlink` fails there is no copy fallback — the error goes back to the
+    caller, because a silent copy is exactly the double storage this avoids.
     """
     quality = quality_for(source_facts["width"], source_facts["height"])
     dest_name = media_name(item.file_name, quality)
@@ -1229,22 +1232,18 @@ def materialise_media(item: Item, source_facts: dict, videos_dir: str) -> tuple[
             stale_note = f"removed {removed_stale} stale file(s), " if removed_stale else ""
             return f"{stale_note}already linked", quality
         os.remove(dest)
-        prefix = "replaced a copy with a hardlink, "
+        prefix = "replaced a copy with a symlink, "
 
     try:
-        # The media root and the docker volumes share a filesystem here, so
-        # this costs no space and no time. It is also why the source must
-        # never be written to: from here it has two names.
-        os.link(item.source, dest)
+        os.symlink(item.source, dest)
     except OSError as exc:
         raise ImportError_(
-            f"could not hardlink {item.source} to {dest}: {exc}. The library and "
-            "ClipBucket's file volume must be on the same filesystem; this tool "
-            "will not copy the file."
+            f"could not symlink {dest} to {item.source}: {exc}; this tool will "
+            "not copy the file."
         ) from exc
     if removed_stale and not prefix:
         prefix = "removed stale media, "
-    return f"{prefix}hardlinked to the library file", quality
+    return f"{prefix}symlinked to the library file", quality
 
 
 def write_thumbs(item: Item, source_facts: dict, thumb_dir: str) -> int:
@@ -1402,7 +1401,7 @@ def ensure_stay_mp4(container: str) -> None:
     """Tell ClipBucket to bypass its own conversion and keep uploads as they are.
 
     `cb_config.stay_mp4=yes` is the app's "keep MP4 files as they are uploaded"
-    option (its upload conversion is skipped). The library's hardlinks do not
+    option (its upload conversion is skipped). The library's symlinks do not
     pass through upload at all, but a new upload must not reintroduce full-file
     re-encodes behind the same setting.
     """
@@ -1556,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"clipbucket-library: {len(report.missing_rows)} item(s) missing from the "
                 f"catalogue, {len(report.missing_media) + len(report.missing_thumbs)} incomplete, "
-                f"{len(report.copies)} item(s) to replace with a hardlink, "
+                f"{len(report.copies)} item(s) to replace with a symlink, "
                 f"{len(report.missing_collections)} series collection(s) behind, "
                 f"{len(report.unparsed)} skipped",
                 file=sys.stderr,
