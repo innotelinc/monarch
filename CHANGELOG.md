@@ -16,8 +16,8 @@ are written by hand and describe the behaviour change, not the commits.
   `4.30.180.36:8420` feed began answering HTTP 403 (`cached_negative`) after
   about 20 seconds even for one direct FFmpeg client, and a local caching relay
   could not prevent it. `data/livetv-extra.m3u` now points CNBC at the Samsung
-  TV Plus UK live feed, which needs only a browser user agent (Jellyfin does not
-  forward an M3U referrer); the dial carries it and the temporary
+  TV Plus UK live feed, which works with Jellyfin's browser user agent (Jellyfin
+  does not forward an M3U referrer); the dial carries the feed and the temporary
   `monarch-cnbc-relay.service` is removed. The feed's ad breaks and on-screen
   clock differ from the US cable channel in some hours.
 

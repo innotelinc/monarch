@@ -2062,10 +2062,11 @@ journalctl -u monarch-livetv-dial -n 20          # what it did
 CNBC on channel 46 uses the Samsung TV Plus UK live feed, set in
 `data/livetv-extra.m3u`:
 `https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist.m3u8`.
-It requires a browser `http-user-agent`; the dial generator carries that
-attribute so Jellyfin's tuner sends it. Jellyfin does not forward a playlist
-`http-referrer` — the News Live Chat feed gives HTTP 403 to Jellyfin's probe
-for that reason, so it is not used.
+The feed answers to a browser user agent. The entry sets `http-user-agent` for
+the dial and the monitor; Jellyfin's M3U tuner sends its own default Chromium
+user agent (Chrome/122 in this build), which the feed also accepts. Jellyfin
+does not forward a playlist `http-referrer` — the News Live Chat feed gives
+HTTP 403 to Jellyfin's probe for that reason, so it is not used.
 
 The old origin (`4.30.180.36:8420`, `token=test`) began answering HTTP 403
 (`cached_negative`) after about 20-30 seconds of any playback — a single direct
