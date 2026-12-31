@@ -41,11 +41,9 @@ ExecStart=/usr/bin/python3 scripts/clipbucket-sync.py --apply
 # The script path is relative to WorkingDirectory, which install-monarch.sh
 # rewrites to the install target; only that line has to change per host.
 # The first run on a cold stack imports everything; later ones are a walk.
-# Each unconverted film is remuxed in full on the way in (video stream copy,
-# audio to AAC). Measured on monarch 2026-12-31: about 28 minutes per film on
-# a loaded host, so 3600s killed the cold import at the third item and the
-# next timer tick started again from the first. Give a cold import a day;
-# the timer does not start a second run while this unit is active.
+# Media is hardlinked and only thumbnails are generated, but a cold run on a
+# loaded host can still take minutes. Give it a day; the timer does not start
+# a second run while this unit is active.
 TimeoutStartSec=86400s
 
 StandardOutput=journal

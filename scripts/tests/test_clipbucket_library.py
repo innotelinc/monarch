@@ -18,7 +18,6 @@ Run:  python3 -m unittest discover -s scripts/tests -v
 from __future__ import annotations
 
 import importlib.util
-import inspect
 import json
 import os
 import re
@@ -177,28 +176,6 @@ class QualityLabels(unittest.TestCase):
         self.assertTrue(cl.named_for_the_app(["coyote-vs-acme-2026-819edb3f-1080.mp4"]))
         self.assertFalse(cl.named_for_the_app([]))
 
-    def test_an_absent_or_empty_file_is_not_complete(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            missing = os.path.join(tmp, "nope-1080.mp4")
-            empty = os.path.join(tmp, "empty-1080.mp4")
-            open(empty, "w").close()
-            self.assertFalse(cl.media_is_complete(missing, 100))
-            self.assertFalse(cl.media_is_complete(empty, 100))
-
-    def test_a_file_ffprobe_cannot_read_is_not_complete(self):
-        # What an interrupted remux actually leaves behind: bytes, not a video.
-        # The suite runs on hosts without ffmpeg as well as on the one that does
-        # (see test_the_ffprobe_form_is_one_ffprobe_accepts), and this assertion
-        # needs the tool: without it probe() cannot be reached at all, and the
-        # error it raises is about the missing binary, not about the file.
-        if shutil.which("ffprobe") is None:
-            self.skipTest("ffprobe is not installed here")
-        with tempfile.TemporaryDirectory() as tmp:
-            partial = os.path.join(tmp, "partial-1080.mp4")
-            with open(partial, "wb") as fh:
-                fh.write(b"\x00" * 4096)
-            self.assertFalse(cl.media_is_complete(partial, 100))
-
     def test_a_stale_file_is_the_one_whose_name_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("x-1080.mp4", "x.mp4", "other-1080.mp4", "x-1080.srt"):
@@ -206,63 +183,94 @@ class QualityLabels(unittest.TestCase):
             self.assertEqual(cl.stale_media(tmp, "x", "x-1080.mp4"), ["x.mp4"])
 
 
-class MediaDecision(unittest.TestCase):
-    def test_an_h264_aac_mp4_is_linked_not_copied(self):
-        self.assertEqual(cl.media_decision("h264", "aac", "mp4"), "link")
+class MediaLink(unittest.TestCase):
+    """The only media operation: a hardlink to the Jellyfin library file."""
 
-    def test_how_ffprobe_actually_names_an_mp4_is_linked(self):
-        # The regression that made the hardlink branch dead code: ffprobe
-        # reports `.mp4` as this whole list, never as "mp4".
-        self.assertEqual(cl.media_decision("h264", "aac", "mov,mp4,m4a,3gp,3g2,mj2"), "link")
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.source = os.path.join(self.root, "library.mkv")
+        with open(self.source, "wb") as fh:
+            fh.write(b"library bytes")
+        self.item = cl.Item(
+            kind="episode", source=self.source, rel="tv/Show/e.mkv",
+            category="TV Shows", title="Show - S01E01 - Pilot", tag="Show",
+            season=1, episode=1,
+        )
+        self.videos = os.path.join(self.root, "videos")
+        self.facts = {
+            "width": 1920, "height": 1080, "duration": 100,
+            "video_codec": "hevc", "audio_codec": "eac3", "container": "matroska",
+        }
 
-    def test_matroska_is_remuxed(self):
-        self.assertEqual(cl.media_decision("h264", "aac", "matroska"), "remux")
+    @property
+    def dest(self) -> str:
+        return os.path.join(self.videos, cl.media_name(self.item.file_name, 1080))
 
-    def test_non_web_audio_is_remuxed(self):
-        self.assertEqual(cl.media_decision("h264", "eac3", "mp4"), "remux")
+    def test_an_mkv_is_hardlinked_without_running_ffmpeg(self):
+        with mock.patch.object(cl, "run", side_effect=AssertionError("ffmpeg ran")):
+            note, quality = cl.materialise_media(self.item, self.facts, self.videos)
+        self.assertEqual(quality, 1080)
+        self.assertIn("hardlinked", note)
+        self.assertTrue(os.path.samefile(self.dest, self.source))
+        with open(self.dest, "rb") as fh:
+            self.assertEqual(fh.read(), b"library bytes")
 
-    def test_an_mkv_is_not_mistaken_for_an_mp4(self):
-        self.assertEqual(cl.media_decision("h264", "aac", "matroska,webm"), "remux")
+    def test_an_already_linked_file_is_left_alone(self):
+        cl.materialise_media(self.item, self.facts, self.videos)
+        inode = os.stat(self.dest).st_ino
+        note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
+        self.assertEqual(note, "already linked")
+        self.assertEqual(os.stat(self.dest).st_ino, inode)
 
-    def test_hevc_is_remuxed_and_cannot_be_asked_to_transcode(self):
-        self.assertEqual(cl.media_decision("hevc", "eac3", "matroska"), "remux")
-        # No "how hard may I try" argument exists: the decision follows from the
-        # source, so an import is never hours long because of a flag.
-        params = list(inspect.signature(cl.media_decision).parameters)
-        self.assertEqual(params, ["video_codec", "audio_codec", "container"])
+    def test_an_old_copy_is_replaced_by_a_hardlink(self):
+        os.makedirs(self.videos)
+        with open(self.dest, "wb") as fh:
+            fh.write(b"the old remux")
+        note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
+        self.assertIn("replaced a copy", note)
+        self.assertTrue(os.path.samefile(self.dest, self.source))
+        with open(self.dest, "rb") as fh:
+            self.assertEqual(fh.read(), b"library bytes")
 
-    def test_an_exotic_video_codec_is_transcoded(self):
-        # Kept for the one case with no cheaper option, and unreachable from
-        # HEVC: a stream copy of an MPEG-4 in an AVI plays nowhere.
-        self.assertEqual(cl.media_decision("mpeg4", "mp3", "avi"), "transcode")
+    def test_a_stale_name_is_removed(self):
+        os.makedirs(self.videos)
+        stale = os.path.join(self.videos, f"{self.item.file_name}.mp4")
+        with open(stale, "wb") as fh:
+            fh.write(b"old")
+        note, _quality = cl.materialise_media(self.item, self.facts, self.videos)
+        self.assertFalse(os.path.exists(stale))
+        self.assertIn("stale", note)
+        self.assertTrue(os.path.samefile(self.dest, self.source))
 
-    def test_a_faithful_copy_carries_the_source_codec(self):
-        self.assertEqual(cl.expected_codec("hevc", "remux"), "hevc")
-        self.assertEqual(cl.expected_codec("h264", "link"), "h264")
-        self.assertEqual(cl.expected_codec("mpeg4", "transcode"), "h264")
+    def test_a_failed_hardlink_is_an_error_not_a_copy(self):
+        with mock.patch.object(
+            cl.os, "link", side_effect=OSError(18, "Invalid cross-device link")
+        ):
+            with self.assertRaises(cl.ImportError_):
+                cl.materialise_media(self.item, self.facts, self.videos)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_a_copy_is_drift_and_a_hardlink_is_not(self):
+        os.makedirs(self.videos)
+        with open(self.dest, "wb") as fh:
+            fh.write(b"copy")
+        why = cl.media_is_faithful(self.item, self.videos)
+        self.assertIn("copy", why)
+        self.assertIn("hardlink", why)
+        os.remove(self.dest)
+        os.link(self.source, self.dest)
+        self.assertEqual(cl.media_is_faithful(self.item, self.videos), "")
 
 
-class MediaCommand(unittest.TestCase):
-    def test_a_remux_copies_the_video_and_faststarts(self):
-        argv = cl.media_argv("/in/x.mkv", "/out/x.mp4", "remux", "h264")
-        self.assertIn("-c:v", argv)
-        self.assertEqual(argv[argv.index("-c:v") + 1], "copy")
-        self.assertIn("+faststart", argv)
-        self.assertNotIn("libx264", argv)
-
-    def test_an_hevc_remux_gets_the_apple_tag(self):
-        self.assertIn("hvc1", cl.media_argv("/in/x.mkv", "/out/x.mp4", "remux", "hevc"))
-
-    def test_a_transcode_re_encodes_video_to_h264(self):
-        argv = cl.media_argv("/in/x.avi", "/out/x.mp4", "transcode", "mpeg4")
-        self.assertEqual(argv[argv.index("-c:v") + 1], "libx264")
-        self.assertIn("yuv420p", argv)
-
-    def test_the_source_is_only_ever_read(self):
-        for decision in ("remux", "transcode"):
-            argv = cl.media_argv("/in/x.mkv", "/out/x.mp4", decision, "h264")
-            self.assertEqual(argv[argv.index("-i") + 1], "/in/x.mkv")
-            self.assertEqual(argv[-1], "/out/x.mp4")
+class BypassSetting(unittest.TestCase):
+    def test_apply_keeps_stay_mp4_enabled(self):
+        with mock.patch.object(cl, "mysql_exec") as exec_:
+            cl.ensure_stay_mp4("clipbucket")
+        self.assertEqual(exec_.call_args.args[0], "clipbucket")
+        self.assertIn("stay_mp4", exec_.call_args.args[1])
+        self.assertIn("'yes'", exec_.call_args.args[1])
 
 
 class Thumbnails(unittest.TestCase):
@@ -410,149 +418,11 @@ def _item() -> "cl.Item":
     )
 
 
-def _facts(video_codec: str) -> dict:
-    return {"width": 1920, "height": 1080, "duration": 100,
-            "video_codec": video_codec, "audio_codec": "aac", "container": "matroska"}
-
-
-class _Materialise:
-    """Shared plumbing for the materialise tests.
-
-    `media_is_complete` is mocked to say "written to the end" so these tests are
-    about the codec rule, and the ffmpeg stand-in writes the destination file
-    because `materialise_media` checks that its own artifact appeared.
-    """
-
-    def _run(
-        self, source_facts: dict, find_codec: str,
-        want_writes: bool = False, existing_copy: bool = False,
-    ):
-        item = _item()
-        ctx = tempfile.TemporaryDirectory()
-        videos = ctx.__enter__()
-        dest = os.path.join(videos, cl.media_name(item.file_name, cl.quality_for(1920, 1080)))
-        # An earlier run's artifact, already at the name this run wants: the
-        # only thing that makes it "not the video" is what it holds.
-        if existing_copy:
-            with open(dest, "wb") as fh:
-                fh.write(b"0" * 16)
-        written = []
-
-        def ffmpeg(argv, *_args, **_kwargs):
-            written.append(argv)
-            if want_writes:
-                with open(dest, "wb") as fh:
-                    fh.write(b"0" * 16)
-            return mock.Mock(returncode=0)
-
-        with mock.patch.object(cl, "media_is_complete", return_value=True), \
-             mock.patch.object(cl, "probe", return_value={"video_codec": find_codec, "duration": 100}), \
-             mock.patch.object(cl, "run", side_effect=ffmpeg):
-            note, quality = cl.materialise_media(item, source_facts, videos)
-        ctx.__exit__(None, None, None)
-        return note, written, dest
-
-
-class ReusableCopy(_Materialise, unittest.TestCase):
-    """When an existing file may be left alone — a stream copy of its source."""
-
-    def test_a_faithful_h264_copy_is_left_alone(self):
-        with mock.patch.object(cl, "media_is_complete", return_value=True), \
-             mock.patch.object(cl, "probe", return_value={"video_codec": "h264"}):
-            self.assertTrue(cl.copy_is_reusable("/v/x-1080.mp4", 100, "h264"))
-
-    def test_a_faithful_hevc_copy_is_left_alone(self):
-        # The library keeps its codec, so an HEVC copy that *is* a stream copy
-        # of its source is finished work, not something to redo.
-        with mock.patch.object(cl, "media_is_complete", return_value=True), \
-             mock.patch.object(cl, "probe", return_value={"video_codec": cl.HEVC}):
-            self.assertTrue(cl.copy_is_reusable("/v/x-1080.mp4", 100, cl.HEVC))
-
-    def test_a_converted_copy_is_not_reusable(self):
-        # The repair rule: an H.264 copy of an HEVC source is what an earlier
-        # version of this tool produced, and "already there" is exactly the
-        # answer that would leave it there.
-        with mock.patch.object(cl, "media_is_complete", return_value=True), \
-             mock.patch.object(cl, "probe", return_value={"video_codec": "h264"}):
-            self.assertFalse(cl.copy_is_reusable("/v/x-1080.mp4", 100, cl.HEVC))
-
-    def test_an_incomplete_file_is_never_reusable(self):
-        with mock.patch.object(cl, "media_is_complete", return_value=False), \
-             mock.patch.object(cl, "probe", return_value={"video_codec": "h264"}):
-            self.assertFalse(cl.copy_is_reusable("/v/x-1080.mp4", 100, "h264"))
-
-    def test_a_file_ffprobe_cannot_read_is_not_called_good(self):
-        with mock.patch.object(cl, "media_is_complete", return_value=True), \
-             mock.patch.object(cl, "probe", side_effect=cl.ImportError_("no")):
-            self.assertFalse(cl.copy_is_reusable("/v/x-1080.mp4", 100, cl.HEVC))
-
-    def test_a_converted_copy_is_named_as_converted_and_rebuilt(self):
-        # "replaced an incomplete file" over a file that was whole reads as data
-        # loss, so the note has to say the file was complete and what it held.
-        note, written, _dest = self._run(
-            _facts(cl.HEVC), find_codec="h264", want_writes=True, existing_copy=True
-        )
-        self.assertNotIn("incomplete", note)
-        self.assertIn("converted (h264)", note)
-        self.assertIn("stream copy of the hevc source", note)
-        self.assertEqual(len(written), 1, "the copy has to be rebuilt, not adopted")
-        # ...and rebuilt as a stream copy, not a second transcode.
-        self.assertEqual(written[0][written[0].index("-c:v") + 1], "copy")
-        self.assertIn("remuxed (video copied, audio to stereo AAC)", note)
-
-    def test_an_incomplete_copy_says_so(self):
-        item = _item()
-        with tempfile.TemporaryDirectory() as videos:
-            dest = os.path.join(
-                videos, cl.media_name(item.file_name, cl.quality_for(1920, 1080))
-            )
-            with open(dest, "wb") as fh:
-                fh.write(b"0" * 16)
-            # `media_is_complete` is the real one here: the file exists, and the
-            # probe says it is 10s of a 100s video, which is what makes it
-            # incomplete rather than the note being a guess.
-            with mock.patch.object(
-                cl, "probe", return_value={"video_codec": "h264", "duration": 10}
-            ):
-                reason = cl.replacement_reason(dest, 100, "remux", cl.HEVC)
-        self.assertEqual(reason, "replaced an incomplete file")
-
-    def test_an_unchanged_item_is_left_alone(self):
-        note, written, _dest = self._run(_facts(cl.HEVC), find_codec=cl.HEVC)
-        self.assertEqual(note, "already there")
-        self.assertEqual(written, [])
-
-    def _faithful(self, copy_codec: str) -> str:
-        item = _item()
-        with tempfile.TemporaryDirectory() as videos:
-            dest = os.path.join(videos, cl.media_name(item.file_name, 1080))
-            with open(dest, "wb") as fh:
-                fh.write(b"0" * 16)
-
-            def probe(path, _dest=dest):
-                return {
-                    "video_codec": copy_codec if path == _dest else cl.HEVC,
-                    "audio_codec": "aac", "container": "matroska", "duration": 100,
-                }
-
-            with mock.patch.object(cl, "probe", side_effect=probe):
-                return cl.media_is_faithful(item, videos)
-
-    def test_a_faithful_copy_is_not_drift(self):
-        self.assertEqual(self._faithful(cl.HEVC), "")
-
-    def test_a_converted_copy_is_drift_not_silence(self):
-        # `--check` has to see what `--apply` would replace: a check that called
-        # a host in sync while the apply rewrote its media is the one answer a
-        # drift check may never give.
-        why = self._faithful("h264")
-        self.assertIn("h264", why)
-        self.assertIn(cl.HEVC, why)
-
-    def test_drift_includes_a_converted_copy(self):
+class ReportDrift(unittest.TestCase):
+    def test_drift_includes_a_copy(self):
         report = cl.Report(
             ok=[], missing_rows=[], missing_media=[], missing_thumbs=[],
-            missing_collections=[], unparsed=[], converted=["x: whatever"],
+            missing_collections=[], unparsed=[], copies=["x: whatever"],
         )
         self.assertTrue(report.drift)
 

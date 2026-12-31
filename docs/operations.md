@@ -235,8 +235,8 @@ is, on `monarch-clipbucket-sync.timer` (every two minutes, installed by
 command somebody has to remember, and it only asks one direction of drift — it
 never examines a row whose source is *gone*, so a film deleted in Jellyfin stays
 listed here and `--check` still says `in sync`. The sync also **deletes** those
-items — rows, thumbnails and the media copy, which matters because the media is a
-hardlink and would otherwise keep a deleted film's bytes alive — and gates the
+items — rows, thumbnails and the media hardlink, which matters because leaving
+it would otherwise keep a deleted film's bytes alive — and gates the
 import on a fingerprint of the library, so a run that changed nothing costs a
 directory walk.
 
@@ -257,10 +257,13 @@ them to hand-editing:
 the show name as a tag so a series is reachable as a set. An mp4 on disk with no
 row is invisible.
 - **A playable file** at `files/videos/imported/<file_name>-<quality>.mp4` with
-  `video_files` set to that quality. The name is not decoration: `get_video_files()`
-  *builds* it from the row and `update_video_files()` parses the quality back out
-  of the directory listing, so a bare `<file_name>.mp4` is read as a resolution
-  and the player then asks for a file that was never written.
+  `video_files` set to that quality. The file is a **hardlink** to the Jellyfin
+  library file — no copy, no remux, no re-encode. The name is not decoration:
+  `get_video_files()` *builds* it from the row and `update_video_files()` parses
+  the quality back out of the directory listing, so a bare `<file_name>.mp4` is
+  read as a resolution and the player then asks for a file that was never
+  written. `--apply` also sets `cb_config.stay_mp4=yes`, so ClipBucket bypasses
+  its own conversion and keeps uploads as they are.
 - **The card's thumbnails** — the five `num_thumbs` frames the app itself would
   generate, at the five resolutions `VideoThumbs` declares, with the app's own
   ffmpeg command and `cb_video_image`/`cb_video_thumb` rows behind them. A row
@@ -277,27 +280,25 @@ container user cannot read is listed fine and answered 403). It needs no
 `ffmpeg`, so the media host is judged on what it actually serves; `drift-check`
 runs it after the catalogue check.
 
-**Nothing is ever re-encoded.** Measured over the library as it stood on
-2026-09-22 — 2 H.264/AAC MP4, 8 H.264-in-MKV, 5 HEVC on `.46`; 24 H.264 and 8
-HEVC on `.56` — an MP4 that is already web-playable is **hardlinked** (no copy
-at all: the media root and the docker volume share a filesystem, so this costs
-no space and no time), an MKV is remuxed with `-c:v copy` and its audio
-converted to stereo AAC, and HEVC is remuxed the same way. A hardlinked file has
-**two names**, which is the trade the free copy makes: deleting the video in
-ClipBucket removes one name and leaves the library's file intact, while anything
-that rewrote the catalogue's file *in place* would rewrite the library's too —
-which is why nothing may be asked to modify `files/videos/imported/`, and why
-the tool only ever replaces a file it wrote itself.
+**Every video is a hardlink to Jellyfin's file — never a copy, never re-encoded.**
+The media root and ClipBucket's docker volume share a filesystem (`/data/media`
+and the file volume on `tank`), so `--apply` puts one hardlink per item at
+`files/videos/imported/<file_name>-<quality>.mp4`. That costs zero extra bytes
+and zero ffmpeg encoding runs; ClipBucket's nginx serves the same inode Jellyfin
+plays. If the hardlink cannot be made (the paths are on different filesystems),
+`--apply` fails with that reason instead of copying. The catalogue name ends in
+`.mp4` because that is what ClipBucket's player builds, but the link keeps the
+source's container and codecs, so playability follows the client's decoders
+exactly as with Jellyfin direct play.
 
-**A stream copy is an invariant, not an intention.** The copy keeps the
-source's video codec, and a copy whose codec is not the one a stream copy would
-carry is drift: `--apply` rebuilds it from the source. That rule is what makes
-"we do not transcode" checkable rather than a promise — an earlier version of
-this tool *did* offer a HEVC→H.264 transcode as an opt-in flag, and it was used
-on this estate (7 items on `.56`, 5 on `.46`, hours of CPU); those copies now
-read as converted and are re-remuxed back to HEVC in seconds. The one case that
-still re-encodes is a source codec no browser decodes at all, where there is no
-cheaper way to make it playable, and no item in either library is in it.
+A hardlinked file has **two names**: deleting the video in ClipBucket removes
+one name and leaves the library's file intact, while anything that rewrote the
+catalogue's file *in place* would rewrite the library's too — which is why
+nothing may be asked to modify `files/videos/imported/`, and why the tool only
+ever replaces a file it wrote itself. `--check` treats any catalogue file that
+is not a hardlink to its source as drift; `--apply` removes the old remux copies
+an earlier version of the tool made and replaces them with hardlinks, freeing
+their disk space.
 
 **The consequence is worth stating plainly:** HEVC items play where the client
 decodes HEVC (Chrome/Safari/Edge on modern hardware) and **not in Firefox**, and
@@ -326,17 +327,16 @@ python3 scripts/clipbucket-library.py --apply    # then: the library
 
 Both are idempotent and safe to re-run; on a host whose install is already
 finished, `--check` on each says so and `--apply` is a no-op. The measured first
-run on `.56` (2026-09-22): 12 films + 10 episodes, 4 remuxed and 2 hardlinked in
-the first four minutes, 25 thumbnails per item.
+run on `.56` (2026-09-22): 12 films + 10 episodes, 25 thumbnails per item.
 
 Set `CLIPBUCKET_ADMIN_PASSWORD` in `.env` before the install where the host is
 built from that file. Left unset, the installer generates one and prints it once
 — which is fine for a one-off and wrong for a host that is rebuilt from `.env`,
 because the printed value goes with the terminal. `.56`'s is set there now.
 
-An interrupted import is not a silent one: a part-written MP4 is detected by its
-own duration against the source's and replaced, because "the file exists and is
-not empty" would otherwise catalogue a video that stops in the middle.
+`--apply` only links files and writes thumbnails now, so a run is quick; a
+catalogue file that is a full copy (left by the earlier remuxing importer) shows
+as drift in `--check` and is replaced by a hardlink on the next `--apply`.
 
 The legacy billing API on `.72` is **RETIRED** — do not migrate it. Magnate
 subscribe.innotel.us is the single billing platform for the entire Innotel

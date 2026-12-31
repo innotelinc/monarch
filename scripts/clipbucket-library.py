@@ -19,38 +19,28 @@ Two things make this less obvious than "copy the files in":
    `files/videos/` is invisible; a row without its file is a dead link; a row
    without its thumbnail is a card with a broken image. So this tool writes all
    three, or none.
-2. **The library is not web-playable as it stands.** Measured across the 15
-   files: 2 are H.264/AAC MP4 (playable as they are), 8 are H.264 in an MKV
-   (browsers will not demux Matroska), and 5 are **HEVC**, which plays only
-   where the client has an HEVC decoder. The container and audio half of that is
-   cheap to fix and is fixed here; the HEVC half of it is a codec the client may
-   not decode, and this tool's answer is to **keep the codec** rather than
-   spend hours replacing it: a stream copy costs seconds and no quality, and
-   **the count is reported** (by `--check` and by `--apply`) so the limitation is
-   a recorded number rather than a surprise. That number is on `.46` and on
-   `.56`; an earlier version of this tool re-encoded those seven items on `.56`
-   and five on `.46`, and this one treats a copy that is not a stream copy of
-   its source as drift and repairs it.
+2. **The files are linked, never copied.** The media root and the docker
+   volume share a filesystem, so every movie and episode is a **hardlink**: zero
+   extra bytes, no remux, no re-encode, no second copy to keep in step with
+   Jellyfin. ClipBucket serves the same inode Jellyfin reads. Because the link
+   keeps the source's container and codecs, playability follows the client's
+   decoders exactly as Jellyfin direct play does; **the HEVC count is reported**
+   (by `--check` and by `--apply`) so the limitation is a recorded number rather
+   than a surprise.
 
 WHAT IT DOES
 ------------
 For every movie and TV episode it can recognise under the media root:
 
-* **Media** — a web-playable MP4 at
+* **Media** — a hardlink at
   `files/videos/<MEDIA_DIR>/<file_name>-<quality>.mp4` with
   `cb_video.video_files` set to that quality, which is the name the app's own
-  `get_video_files()` builds and `update_video_files()` parses back — by
-  hardlink when the source is already H.264/AAC MP4 (no copy at all — the media
-  root and the docker volume share a filesystem here), otherwise by a stream
-  copy (`-c:v copy`) with the audio converted to stereo AAC. **Video is never
-  re-encoded** — the copy keeps the source's video codec, and a copy whose
-  codec does not match its source's (one an earlier version transcoded, or one
-  written before the source was replaced) is rebuilt as a stream copy, which is
-  the repair for exactly that. The only exception is a source codec no browser
-  decodes at all, where there is no cheaper way to make it playable. The source
-  library is read-only
-  and is never modified; a file this tool wrote under a name it no longer uses
-  is *renamed*, never deleted.
+  `get_video_files()` builds and `update_video_files()` parses back. Every
+  source is linked, whatever its container or codec: no copy, no remux, no
+  re-encode. If the hardlink cannot be made (the library and the file volume are
+  on different filesystems) `--apply` fails with that reason rather than
+  copying. The source library's bytes are never modified; a file this tool
+  wrote under a name it no longer uses is *unlinked*, never a library file.
 * **Thumbnails** — the five the app itself would generate (`num_thumbs`), each
   at the five resolutions `VideoThumbs::$resolution_setting` declares, named by
   `VideoThumbs::getThumbName()` and inserted into `cb_video_image` /
@@ -62,6 +52,9 @@ For every movie and TV episode it can recognise under the media root:
   `broadcast='public'`, `subscription_email='pending'`), filed under a
   **Movies** or **TV Shows** category, with the show name as a tag so a series
   is reachable as a set.
+
+`--apply` also sets ClipBucket's `stay_mp4` setting to `yes`, so the app skips
+its own video conversion and keeps uploaded files as they are.
 
 **The identity of an item is its path.** `file_name` is derived from the source
 path (a readable slug plus a short digest), so re-running converges instead of
@@ -168,19 +161,10 @@ THUMB_RESOLUTIONS = (
 # read as a resolution.
 QUALITY_LADDER = (1080, 720, 480, 360, 240)
 
-# Codecs a browser will play from an MP4 unaided. An MKV or an odd audio codec
-# is remuxed (video copied) or converted (audio); HEVC is kept as HEVC and
-# *reported*, because a stream copy of it is playable only where the client can
-# decode HEVC. Nothing here re-encodes a video on purpose.
-WEB_VIDEO = ("h264",)
-WEB_AUDIO = ("aac",)
+# Codecs a browser will play from an MP4 unaided, kept only as a reported
+# limitation: HEVC is linked as it is (no re-encode), so its playability depends
+# on the client decoder. `--check` and `--apply` name the count.
 HEVC = "hevc"
-
-# ffprobe names a container by every format it could be, comma-joined, so an
-# .mp4 reports `mov,mp4,m4a,3gp,3g2,mj2` — testing the string for equality with
-# "mp4" is false for every MP4 ever written, which is how the hardlink branch
-# below came to be dead code on the first pass over this library.
-MP4_CONTAINERS = frozenset({"mov", "mp4", "m4a", "3gp", "3g2", "mj2"})
 
 VIDEO_SUFFIXES = (
     ".mp4", ".mkv", ".avi", ".m4v", ".mov", ".webm", ".wmv",
@@ -202,7 +186,7 @@ class ImportError_(RuntimeError):
     """The apply could not be completed."""
 
 
-# ── pure rendering: names, titles, and the media decision ───────────────────
+# ── pure rendering: names and titles ────────────────────────────────────────
 
 
 def slugify(text: str) -> str:
@@ -281,41 +265,6 @@ def file_name_for(relpath: str, base: str) -> str:
     return f"{trim(base, BASE_LENGTH) or 'item'}-{hashlib.sha1(relpath.encode()).hexdigest()[:8]}"
 
 
-def media_decision(video_codec: str, audio_codec: str, container: str) -> str:
-    """`link` (no work), `remux` (container/audio only), or `transcode`.
-
-    `container` is ffprobe's `format_name` as reported — comma-joined when the
-    format is ambiguous (`.mp4` is `mov,mp4,m4a,3gp,3g2,mj2`), so it is read as a
-    set. Pure, and it takes no "how hard may I try" argument on purpose: the
-    answer is decided by the source alone, so an import is seconds or minutes
-    and never hours because of a flag somebody left on. `transcode` survives for
-    the one case with no cheaper option — a video codec no browser decodes — and
-    is unreachable for HEVC, which is remuxed.
-    """
-    containers = {part.strip().lower() for part in str(container).split(",")}
-    if video_codec in WEB_VIDEO and audio_codec in WEB_AUDIO and containers & MP4_CONTAINERS:
-        return "link"
-    if video_codec not in WEB_VIDEO and video_codec != HEVC:
-        # A stream copy of something no browser decodes is not an import. The
-        # re-encode is silent here only because there is no cheaper option.
-        return "transcode"
-    # HEVC included: a stream copy with the audio fixed is playable wherever the
-    # client decodes HEVC, and re-encoding it is the thing this tool no longer
-    # does at all.
-    return "remux"
-
-
-def expected_codec(video_codec: str, decision: str) -> str:
-    """The video codec a faithful copy of this source carries.
-
-    `link` and `remux` copy the stream, so the codec is the source's; a
-    `transcode` produces H.264. This is what a copy already in place is judged
-    against, which is what makes "a stream copy of the source" an invariant
-    rather than an intention.
-    """
-    return "h264" if decision == "transcode" else video_codec
-
-
 def quality_for(width: int, height: int) -> int:
     """The resolution label the app would give this frame.
 
@@ -367,8 +316,9 @@ def stale_media(videos_dir: str, file_name: str, keep: str) -> list[str]:
     There is exactly one reason for these to exist: the naming changed between
     runs (which is how the first version of this script got it wrong — a bare
     `<file_name>.mp4` is read by `update_video_files` as a *resolution*, and the
-    player then asks for a second file that was never written). Renaming is the
-    repair, because the media itself is fine; nothing here deletes a video.
+    player then asks for a second file that was never written). Removing the
+    stale name is safe: a hardlink to the source library does not take the
+    library's file with it.
     """
     if not os.path.isdir(videos_dir):
         return []
@@ -377,23 +327,6 @@ def stale_media(videos_dir: str, file_name: str, keep: str) -> list[str]:
         for name in os.listdir(videos_dir)
         if name.startswith(file_name) and name.endswith(".mp4") and name != keep
     )
-
-
-def media_argv(source: str, dest: str, decision: str, video_codec: str) -> list[str]:
-    """The ffmpeg command for a media decision. Never touches `source`."""
-    argv = ["ffmpeg", "-y", "-v", "error", "-i", source, "-map", "0:v:0", "-map", "0:a:0?"]
-    if decision == "transcode":
-        argv += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
-    else:
-        argv += ["-c:v", "copy"]
-        if video_codec == HEVC:
-            # The hvc1 tag is what makes an HEVC MP4 playable on Apple clients.
-            argv += ["-tag:v", "hvc1"]
-    argv += [
-        "-c:a", "aac", "-ac", "2", "-b:a", "192k",
-        "-sn", "-dn", "-movflags", "+faststart", dest,
-    ]
-    return argv
 
 
 def thumb_argv(
@@ -612,8 +545,7 @@ def probe(path: str) -> dict:
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return {
         "duration": int(float(data.get("format", {}).get("duration") or 0)),
-        # ffprobe's own string, kept whole: it is a list of candidate formats and
-        # `media_decision` reads all of them.
+        # ffprobe's own string, kept whole: it is a list of candidate formats.
         "container": data.get("format", {}).get("format_name") or "",
         "video_codec": (video or {}).get("codec_name", ""),
         "audio_codec": (audio or {}).get("codec_name", ""),
@@ -1089,18 +1021,18 @@ class Report:
     missing_thumbs: list[str]
     missing_collections: list[str]
     unparsed: list[str]
-    # Present and playable, but not what a stream copy of the source produces:
-    # a copy an earlier version of this tool re-encoded. Its own category
-    # because "the file is missing" is a different repair from "the file is
-    # here and the wrong codec", and because a check that stayed silent about
-    # it would call a host in sync while `--apply` rewrote its media.
-    converted: list[str]
+    # Present and playable, but a full copy instead of a hardlink to its
+    # source: what an earlier version of this tool wrote when it remuxed or
+    # re-encoded. Its own category because "the file is missing" is a different
+    # repair from "the file is a duplicate", and because a check that stayed
+    # silent about it would call a host in sync while `--apply` replaced it.
+    copies: list[str]
 
     @property
     def drift(self) -> bool:
         return bool(
             self.missing_rows or self.missing_media or self.missing_thumbs
-            or self.missing_collections or self.converted
+            or self.missing_collections or self.copies
         )
 
 
@@ -1122,37 +1054,29 @@ def missing_thumbs(thumb_dir: str, file_name: str, num_thumbs: int) -> list[str]
 
 
 def media_is_faithful(item: Item, videos: str) -> str:
-    """Why this item's catalogue file is not a stream copy of its source.
+    """Why this item's catalogue file is not a hardlink to its source.
 
-    Empty when it is one. This is the read-only half of the rule the apply path
-    enforces through `copy_is_reusable`: without it `--check` reports `in sync`
-    for a host whose every file `--apply` would replace, which is the one thing
-    a drift check must never do. Judged by codec rather than duration because
-    the copy exists at all here, and a converted file has the right length.
-
-    A source that cannot be probed is left unsaid rather than guessed at — the
-    apply will refuse it on its own terms.
+    Empty when every app-named file for the item is the source's own inode.
+    This is the read-only half of the rule the apply path enforces through
+    `materialise_media`: a copy or remux (even one with the source's codec) is
+    drift under the link-only model, because it costs space and is a second set
+    of bytes to keep in step with Jellyfin. Judged by inode, not by codec, so
+    the check is cheap and cannot mistake a faithful-looking copy for a link.
     """
     app_named = [n for n in media_files(videos, item.file_name) if MEDIA_NAME_RE.match(n)]
-    try:
-        source = probe(item.source)
-    except (ImportError_, OSError):
+    if not app_named:
         return ""
-    want = expected_codec(
-        source["video_codec"],
-        media_decision(source["video_codec"], source["audio_codec"], source["container"]),
-    )
+    linked = []
     for name in app_named:
         try:
-            found = probe(os.path.join(videos, name))["video_codec"]
-        except (ImportError_, OSError):
-            continue
-        if found != want:
-            return (
-                f"its catalogue file holds {found} where a stream copy of the "
-                f"source is {want}"
-            )
-    return ""
+            linked.append(os.path.samefile(os.path.join(videos, name), item.source))
+        except OSError:
+            linked.append(False)
+    if all(linked):
+        return ""
+    if any(linked):
+        return "it has extra media copies beside its hardlink to the source"
+    return "its catalogue file is a copy, not a hardlink to the source library file"
 
 
 def catalogue_state(items: list[Item], facts: dict) -> tuple[dict[str, int], dict[str, int]]:
@@ -1179,7 +1103,7 @@ def build_report(items: list[Item], unparsed: list[str], facts: dict) -> Report:
     missing_rows: list[str] = []
     missing_media: list[str] = []
     missing_thumbs_: list[str] = []
-    converted: list[str] = []
+    copies: list[str] = []
     for item in items:
         name = item.file_name
         if name not in ids:
@@ -1192,7 +1116,7 @@ def build_report(items: list[Item], unparsed: list[str], facts: dict) -> Report:
         elif (why := media_is_faithful(item, videos)):
             # Only when the file is there and named as the app expects: over a
             # missing file this is the same finding twice.
-            converted.append(f"{name}: {why}")
+            copies.append(f"{name}: {why}")
             problems = True
         # A row without its thumbnails renders a broken card, which is why this
         # is drift and not a cosmetic note.
@@ -1209,7 +1133,7 @@ def build_report(items: list[Item], unparsed: list[str], facts: dict) -> Report:
         missing_thumbs=missing_thumbs_,
         missing_collections=missing_collections(series, ids, facts),
         unparsed=unparsed,
-        converted=converted,
+        copies=copies,
     )
 
 
@@ -1220,10 +1144,10 @@ def describe(report: Report, stream) -> None:
         print(f"  missing      {name}: no cb_video row — the library item is invisible", file=stream)
     for name in report.missing_media:
         print(f"  incomplete   {name}: the row exists and its media file does not", file=stream)
-    for entry in report.converted:
+    for entry in report.copies:
         print(
-            f"  converted    {entry} — re-run --apply to re-copy it from the "
-            f"source (a stream copy, seconds, no re-encode)",
+            f"  copy         {entry} — re-run --apply to replace it with a "
+            f"hardlink to the source library file",
             file=stream,
         )
     for name in report.missing_thumbs:
@@ -1237,24 +1161,24 @@ def describe(report: Report, stream) -> None:
 def hevc_line(count: int) -> str:
     """The recorded limitation, phrased once for every place it is reported.
 
-    HEVC is *kept* rather than converted, so this is not a note about work left
-    undone — it is the number of items whose playability depends on the client
-    having an HEVC decoder (Safari, Edge, and Chrome on hardware that decodes
-    it; Firefox has none). One function so `--check` and `--apply` cannot
+    HEVC is linked as it is rather than converted, so this is not a note about
+    work left undone — it is the number of items whose playability depends on
+    the client having an HEVC decoder (Safari, Edge, and Chrome on hardware that
+    decodes it; Firefox has none). One function so `--check` and `--apply` cannot
     describe the same count two different ways.
     """
     return (
-        f"clipbucket-library: {count} item(s) carry HEVC — a stream copy of it plays "
+        f"clipbucket-library: {count} item(s) carry HEVC — the linked file plays "
         "where the client decodes HEVC (Safari, Edge, HEVC-capable Chrome) and not "
-        "in Firefox. Nothing here re-encodes; the source codec is kept"
+        "in Firefox. Nothing here re-encodes or copies; the source file is linked as it is"
     )
 
 
 def hevc_sources(items: list[Item]) -> int:
     """How many items' sources are HEVC. Read-only, one ffprobe each.
 
-    Judged from the source rather than the catalogue copy, so the number is a
-    property of the library and not of whatever the last run happened to write.
+    Judged from the source itself, so the number is a property of the library
+    and not of whatever the last run happened to write.
     """
     count = 0
     for item in items:
@@ -1271,126 +1195,56 @@ def hevc_sources(items: list[Item]) -> int:
 # ── the apply ───────────────────────────────────────────────────────────────
 
 
-def media_is_complete(dest: str, expected_duration: int) -> bool:
-    """A finished file, not a truncated one.
-
-    An interrupted import — a killed process, a reboot, a Ctrl-C — leaves the
-    part-written MP4 behind, and "the file exists and is not empty" would call
-    that done: the catalogue would then hold a video that stops in the middle,
-    with nothing to distinguish it from one that plays. Because the conversion
-    is a copy, the file's own duration has to agree with the source's; that is
-    the cheapest evidence that it was written to the end.
-    """
-    if not os.path.exists(dest) or os.path.getsize(dest) == 0:
-        return False
+def _same_file(path: str, other: str) -> bool:
+    """True when both paths name the same inode (a hardlink or the same file)."""
     try:
-        return abs(probe(dest)["duration"] - expected_duration) <= 2
-    except ImportError_:
+        return os.path.samefile(path, other)
+    except OSError:
         return False
-
-
-def copy_is_reusable(path: str, expected_duration: int, want_codec: str) -> bool:
-    """Whether a file already in place can be left where it is.
-
-    Two questions, and the second is the one this tool learned the hard way: is
-    it written to the end, and does it carry the codec a stream copy of the
-    source would? Duration alone called a transcoded file "done" — it has the
-    right length — so the codec is what separates *converted* from *copied*, and
-    an item that was converted to H.264 in an earlier version of this tool
-    reads as drift now and is replaced by a stream copy. That is the repair, and
-    it costs seconds rather than the hours the conversion cost.
-    """
-    if not media_is_complete(path, expected_duration):
-        return False
-    try:
-        return probe(path)["video_codec"] == want_codec
-    except ImportError_:
-        # Unreadable is not a reason to call it good, and the rebuild below
-        # overwrites it anyway.
-        return False
-
-
-def replacement_reason(
-    path: str, expected_duration: int, decision: str, source_codec: str
-) -> str:
-    """Why a complete-but-unusable file is being replaced.
-
-    "Replaced an incomplete file" over a file that was written to the end reads
-    as data loss, so the cases are named separately — and the converted one
-    names both codecs, because "it was converted" is the fact that explains why
-    a repair is happening at all.
-    """
-    if not media_is_complete(path, expected_duration):
-        return "replaced an incomplete file"
-    if decision == "transcode":
-        return "replaced a file that is not a web-playable copy"
-    try:
-        found = probe(path)["video_codec"]
-    except ImportError_:
-        return "replaced an unreadable copy"
-    if found != source_codec:
-        return (
-            f"replaced a converted ({found}) copy with a stream copy of the "
-            f"{source_codec} source"
-        )
-    return f"replaced a {found} copy with a stream copy of the source"
 
 
 def materialise_media(item: Item, source_facts: dict, videos_dir: str) -> tuple[str, int]:
-    """Put a playable MP4 in `videos_dir`. Returns (what it had to do, quality)."""
+    """Hardlink the source library file into `videos_dir`. Returns (note, quality).
+
+    No ffmpeg runs here and no bytes are copied: the media root and the docker
+    volume share a filesystem, so the catalogue file and Jellyfin's file are one
+    inode with two names. A destination that is not that inode (an old remux
+    copy) is removed and replaced by the hardlink; replacing it frees the copy's
+    bytes. If `os.link` fails there is no copy fallback — the error goes back to
+    the caller, because a silent copy is exactly the double storage this avoids.
+    """
     quality = quality_for(source_facts["width"], source_facts["height"])
-    dest = os.path.join(videos_dir, media_name(item.file_name, quality))
+    dest_name = media_name(item.file_name, quality)
+    dest = os.path.join(videos_dir, dest_name)
     os.makedirs(videos_dir, exist_ok=True)
-    # Decided from the source alone, before anything is looked at, so the reuse
-    # rule and the rebuild agree about what a faithful copy is.
-    decision = media_decision(
-        source_facts["video_codec"], source_facts["audio_codec"], source_facts["container"],
-    )
-    want_codec = expected_codec(source_facts["video_codec"], decision)
-    prefix = ""
-    if copy_is_reusable(dest, source_facts["duration"], want_codec):
-        return "already there", quality
-    if os.path.exists(dest):
-        # Only ever this tool's own artifact, under its own name, and only
-        # because it is provably not the video: a usable file never reaches
-        # here.
-        prefix = (
-            f"{replacement_reason(dest, source_facts['duration'], decision, source_facts['video_codec'])}, "
-        )
-        os.remove(dest)
 
-    stale = stale_media(videos_dir, item.file_name, media_name(item.file_name, quality))
-    if len(stale) == 1 and copy_is_reusable(
-        os.path.join(videos_dir, stale[0]), source_facts["duration"], want_codec
-    ):
-        # One earlier attempt under the previous name, written to the end and
-        # carrying the right codec: the bytes are right, only the label the app
-        # reads the resolution from was wrong, so renaming repairs it. A partial
-        # one, or a converted one, falls through to the rebuild below.
-        os.rename(os.path.join(videos_dir, stale[0]), dest)
-        return f"{prefix}adopted {stale[0]}", quality
-    for name in stale:
+    removed_stale = 0
+    for name in stale_media(videos_dir, item.file_name, dest_name):
         os.remove(os.path.join(videos_dir, name))
+        removed_stale += 1
 
-    if decision == "link":
-        try:
-            # The media root and the docker volumes share a filesystem here, so
-            # this costs no space and no time. It is also why the source must
-            # never be written to: from here it has two names.
-            os.link(item.source, dest)
-            return f"{prefix}hardlinked (already H.264/AAC MP4)", quality
-        except OSError:
-            decision = "remux"  # a copy is the honest fallback: still no re-encode
-    proc = run(media_argv(item.source, dest, decision, source_facts["video_codec"]))
-    if proc.returncode != 0 or not os.path.exists(dest):
-        raise ImportError_(f"ffmpeg failed for {item.source}: {proc.stderr.strip()}")
-    if not media_is_complete(dest, source_facts["duration"]):
+    prefix = ""
+    if os.path.lexists(dest):
+        if _same_file(dest, item.source):
+            stale_note = f"removed {removed_stale} stale file(s), " if removed_stale else ""
+            return f"{stale_note}already linked", quality
+        os.remove(dest)
+        prefix = "replaced a copy with a hardlink, "
+
+    try:
+        # The media root and the docker volumes share a filesystem here, so
+        # this costs no space and no time. It is also why the source must
+        # never be written to: from here it has two names.
+        os.link(item.source, dest)
+    except OSError as exc:
         raise ImportError_(
-            f"ffmpeg stopped short on {item.source} — {dest} is not the whole video"
-        )
-    if decision == "transcode":
-        return f"{prefix}re-encoded to H.264 (no browser decodes {source_facts['video_codec']})", quality
-    return f"{prefix}remuxed (video copied, audio to stereo AAC)", quality
+            f"could not hardlink {item.source} to {dest}: {exc}. The library and "
+            "ClipBucket's file volume must be on the same filesystem; this tool "
+            "will not copy the file."
+        ) from exc
+    if removed_stale and not prefix:
+        prefix = "removed stale media, "
+    return f"{prefix}hardlinked to the library file", quality
 
 
 def write_thumbs(item: Item, source_facts: dict, thumb_dir: str) -> int:
@@ -1544,6 +1398,17 @@ def thumbs_sql(videoid: int, item: Item, source_facts: dict) -> str:
     return " ".join(statements)
 
 
+def ensure_stay_mp4(container: str) -> None:
+    """Tell ClipBucket to bypass its own conversion and keep uploads as they are.
+
+    `cb_config.stay_mp4=yes` is the app's "keep MP4 files as they are uploaded"
+    option (its upload conversion is skipped). The library's hardlinks do not
+    pass through upload at all, but a new upload must not reintroduce full-file
+    re-encodes behind the same setting.
+    """
+    mysql_exec(container, "UPDATE cb_config SET value='yes' WHERE name='stay_mp4';")
+
+
 def apply_item(
     item: Item, source_facts: dict, facts: dict, category_id: int,
     tag_id: int | None,
@@ -1691,7 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"clipbucket-library: {len(report.missing_rows)} item(s) missing from the "
                 f"catalogue, {len(report.missing_media) + len(report.missing_thumbs)} incomplete, "
-                f"{len(report.converted)} item(s) to re-copy as a stream copy, "
+                f"{len(report.copies)} item(s) to replace with a hardlink, "
                 f"{len(report.missing_collections)} series collection(s) behind, "
                 f"{len(report.unparsed)} skipped",
                 file=sys.stderr,
@@ -1702,11 +1567,12 @@ def main(argv: list[str] | None = None) -> int:
 
     movies_category = ensure_category(container, "Movies")
     tv_category = ensure_category(container, "TV Shows")
+    ensure_stay_mp4(container)
     print(f"clipbucket-library: {len(items)} item(s) to converge", file=sys.stderr)
-    # Counted from the sources, and always: the run cannot decide to convert
-    # them away, so the number is a property of the library rather than of what
-    # this run did.
-    hevc_remuxed = 0
+    # Counted from the sources, and always: the run catalogues them as they are
+    # rather than converting them away, so the number is a property of the
+    # library rather than of what this run did.
+    hevc_items = 0
     videoid_by_file: dict[str, int] = {}
     for n, item in enumerate(items, start=1):
         source_facts = probe(item.source)
@@ -1717,7 +1583,7 @@ def main(argv: list[str] | None = None) -> int:
         videoid_by_file[item.file_name] = videoid
         print(f"  [{n}/{len(items)}] {item.title} — {note}", file=sys.stderr)
         if source_facts["video_codec"] == HEVC:
-            hevc_remuxed += 1
+            hevc_items += 1
 
     # After the items, never before: a collection is a list of videoids, and
     # those only exist once the videos do.
@@ -1748,8 +1614,8 @@ def main(argv: list[str] | None = None) -> int:
         container, f"SELECT COUNT(*) FROM cb_video WHERE file_directory='{MEDIA_DIR}';"
     )
     print(f"clipbucket-library: catalogue holds {rows[0][0] if rows else '?'} imported video(s)")
-    if hevc_remuxed:
-        print(hevc_line(hevc_remuxed), file=sys.stderr)
+    if hevc_items:
+        print(hevc_line(hevc_items), file=sys.stderr)
     return 1 if unparsed else 0
 
 
