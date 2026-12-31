@@ -2006,7 +2006,7 @@ programmes under it:
 |-------|------------|
 | `data/comcast-springfield-channels.tsv` | the dial itself, exactly as the operator supplied it: one `number<TAB>name` per line, nothing inferred. This is the authoritative source for a channel number |
 | `scripts/livetv_lineup.py` | matches the streams against it, numbers them, and writes the playlists and the renumbered guide into `/opt/epg` |
-| `data/livetv-extra.m3u` | operator-maintained replacement feeds, read **first**. Its streams take the primary number for their network, and the upstream entry becomes a sub-feed — the file currently replaces USA Network's dead US streams |
+| `data/livetv-extra.m3u` | operator-maintained replacement feeds, read **first**. Its streams take the primary number for their network, and the upstream entry becomes a sub-feed — the file currently replaces USA Network's dead US streams and points CNBC at the local relay |
 | `/opt/epg/comcast-springfield.m3u` | the dial — Jellyfin's tuner points here; every row has a unique `tvg-id` (`CNN.us@SD.42`) so 42 and 842 both survive |
 | `/opt/epg/comcast-springfield.xml` | the guide, renumbered from the `iptv` container's `guide.xml`; programmes are the guide's own, duplicated under each number with `<lcn>` and a numbered display name |
 | `/opt/epg/<category>.m3u`, `/opt/epg/network-<name>.m3u` | News/Weather/Sports/Movies/Kids/Music/Documentary/Lifestyle/Local/Entertainment/General, plus one per network that appears more than once (the "several ABC stations, one subcategory" rule) |
@@ -2055,6 +2055,25 @@ noisy, not the dial red.
 systemctl list-timers monarch-livetv-dial.timer
 systemctl start monarch-livetv-dial.service      # rebuild now, then refresh Jellyfin
 journalctl -u monarch-livetv-dial -n 20          # what it did
+```
+
+### CNBC relay
+
+CNBC's working origin (`4.30.180.36:8420`) allows only 30 requests per rolling
+minute per client IP and answers HTTP 403 after that. Jellyfin's stream probe
+and live player use more than 30 requests a minute, so CNBC stopped after a
+minute or two. `scripts/cnbc-relay.py` is a local cache between Jellyfin and
+the origin: it serves playlists and segments from memory, refreshes the media
+playlist while a client is watching, and spends at most 24 upstream requests
+in any rolling minute (`CNBC_RELAY_MAX_RPM`). Jellyfin reaches it through the
+Docker gateway (`http://172.18.0.1:8422/cnbc/...`, the URL in
+`data/livetv-extra.m3u`). `systemd/monarch-cnbc-relay.service` runs it as a
+long-lived service, and the installer enables and starts it.
+
+```bash
+systemctl status monarch-cnbc-relay
+curl -s http://127.0.0.1:8422/healthz   # cache, request count, last error
+journalctl -u monarch-cnbc-relay -n 30
 ```
 
 ### Channel monitor and automatic failover

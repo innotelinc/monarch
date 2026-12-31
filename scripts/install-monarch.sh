@@ -125,6 +125,7 @@ install_service() {
   for unit in monarch-livetv-guide.service monarch-livetv-guide.timer \
               monarch-livetv-dial.service monarch-livetv-dial.timer \
               monarch-livetv-monitor.service monarch-livetv-monitor.timer \
+              monarch-cnbc-relay.service \
               monarch-jellyfin-tls.service monarch-jellyfin-tls.timer \
               monarch-clipbucket-sync.service monarch-clipbucket-sync.timer \
               monarch-update.service monarch-update.timer; do
@@ -153,6 +154,7 @@ install_service() {
     "$root/etc/systemd/system/monarch-livetv-guide.service" \
     "$root/etc/systemd/system/monarch-livetv-dial.service" \
     "$root/etc/systemd/system/monarch-livetv-monitor.service" \
+    "$root/etc/systemd/system/monarch-cnbc-relay.service" \
     "$root/etc/systemd/system/monarch-jellyfin-tls.service" \
     "$root/etc/systemd/system/monarch-clipbucket-sync.service"
   # The dial and monitor units read LIVETV_M3U_URL / LIVETV_EXTRA_M3U /
@@ -160,7 +162,8 @@ install_service() {
   # so rewrite it when TARGET differs.
   $SUDO sed -i "s|^EnvironmentFile=-.*|EnvironmentFile=-$TARGET/.env|" \
     "$root/etc/systemd/system/monarch-livetv-dial.service" \
-    "$root/etc/systemd/system/monarch-livetv-monitor.service"
+    "$root/etc/systemd/system/monarch-livetv-monitor.service" \
+    "$root/etc/systemd/system/monarch-cnbc-relay.service"
   # Local Nginx Proxy Manager is opt-in via the "npm" compose profile. When
   # NPM_MODE=remote (MONARCH_NPM_LOCAL=0) drop the --profile flag so the unit
   # never starts a local NPM container.
@@ -181,6 +184,8 @@ install_service() {
     $SUDO systemctl --root "$sysroot" daemon-reload 2>/dev/null || true
     $SUDO systemctl --root "$sysroot" enable monarch.service 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch.service "$sysroot/etc/systemd/system/multi-user.target.wants/monarch.service"
+    $SUDO systemctl --root "$sysroot" enable monarch-cnbc-relay.service 2>/dev/null || \
+      $SUDO ln -sf /etc/systemd/system/monarch-cnbc-relay.service "$sysroot/etc/systemd/system/multi-user.target.wants/monarch-cnbc-relay.service"
     $SUDO systemctl --root "$sysroot" enable monarch-drift-check.timer 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch-drift-check.timer "$sysroot/etc/systemd/system/timers.target.wants/monarch-drift-check.timer"
     # The Live TV guide and dial timers. Enabled here rather than left to whoever
@@ -198,6 +203,7 @@ install_service() {
     # start only makes sense with a running systemd (live install)
     if [ -z "$root" ] && [ -d /run/systemd/system ]; then
       $SUDO systemctl start monarch.service 2>/dev/null || true
+      $SUDO systemctl start monarch-cnbc-relay.service 2>/dev/null || true
       $SUDO systemctl start monarch-drift-check.timer 2>/dev/null || true
       $SUDO systemctl start monarch-livetv-guide.timer 2>/dev/null || true
       $SUDO systemctl start monarch-livetv-dial.timer 2>/dev/null || true
@@ -209,6 +215,8 @@ install_service() {
     $SUDO systemctl daemon-reload 2>/dev/null || true
     $SUDO systemctl enable monarch.service 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch.service /etc/systemd/system/multi-user.target.wants/monarch.service
+    $SUDO systemctl enable monarch-cnbc-relay.service 2>/dev/null || \
+      $SUDO ln -sf /etc/systemd/system/monarch-cnbc-relay.service /etc/systemd/system/multi-user.target.wants/monarch-cnbc-relay.service
     $SUDO systemctl enable monarch-drift-check.timer 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch-drift-check.timer /etc/systemd/system/timers.target.wants/monarch-drift-check.timer
     # The Live TV timers are part of the install path too: an in-place update
@@ -228,6 +236,7 @@ install_service() {
     $SUDO systemctl enable monarch-update.timer 2>/dev/null || \
       $SUDO ln -sf /etc/systemd/system/monarch-update.timer /etc/systemd/system/timers.target.wants/monarch-update.timer
     $SUDO systemctl start monarch.service 2>/dev/null || true
+    $SUDO systemctl start monarch-cnbc-relay.service 2>/dev/null || true
     $SUDO systemctl start monarch-drift-check.timer 2>/dev/null || true
     for timer in monarch-livetv-guide.timer monarch-livetv-dial.timer \
                  monarch-livetv-monitor.timer; do

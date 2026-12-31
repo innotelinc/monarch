@@ -1,0 +1,20 @@
+[Unit]
+Description=Monarch CNBC relay (cache the rate-limited CNBC HLS origin)
+Documentation=https://github.com/innotelinc/monarch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/monarch
+EnvironmentFile=-/opt/monarch/.env
+ExecStart=/usr/bin/python3 scripts/cnbc-relay.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
