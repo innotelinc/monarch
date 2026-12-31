@@ -1429,13 +1429,11 @@ def row_sql(item: Item, source_facts: dict, quality: int) -> str:
     values: dict[str, object] = {
         "username": UPLOADER_NAME,
         "userid": UPLOADER_USERID,
-        "title": item.title,
         "file_type": "mp4",
         "file_directory": MEDIA_DIR,
         # The one file this item has, in the app's own vocabulary: the quality
         # is both the file's label and how `get_video_files` finds it.
         "video_files": json.dumps([quality]),
-        "description": item.description,
         "broadcast": "public",
         "datecreated": created,
         "date_added": created,
@@ -1475,18 +1473,34 @@ def insert_sql(item: Item, source_facts: dict, quality: int) -> str:
         round(source_facts["width"] / source_facts["height"], 6) if source_facts["height"] else None
     )
     return (
-        "INSERT INTO cb_video (videokey, video_password, username, userid, title, "
-        "file_name, file_type, file_directory, description, broadcast, datecreated, "
+        "INSERT INTO cb_video (videokey, video_password, username, userid, "
+        "file_name, file_type, file_directory, broadcast, datecreated, "
         "date_added, allow_embedding, allow_comments, comment_voting, comments_count, "
         "featured, allow_rating, active, status, duration, aspect_ratio, video_files, "
         "is_castable, uploader_ip, video_version, subscription_email, flagged, "
         "last_modified) VALUES ("
         f"'{secrets.token_hex(5)}', '', '{UPLOADER_NAME}', {UPLOADER_USERID}, "
-        f"'{sql_quote(item.title)}', '{sql_quote(item.file_name)}', 'mp4', '{MEDIA_DIR}', "
-        f"'{sql_quote(item.description)}', 'public', '{created}', '{created}', 'yes', 'yes', "
+        f"'{sql_quote(item.file_name)}', 'mp4', '{MEDIA_DIR}', "
+        f"'public', '{created}', '{created}', 'yes', 'yes', "
         f"'yes', 0, 'no', 'yes', 'yes', 'Successful', {source_facts['duration']}, "
         f"{aspect if aspect is not None else 'NULL'}, '{json.dumps([quality])}', 1, "
         f"'127.0.0.1', '{CORE_VERSION}', 'pending', 'no', '{created}');"
+    )
+
+
+def translation_sql(videoid: int, item: Item) -> str:
+    """The display title and description, in cb_videos_translations.
+
+    ClipBucket 5.5.3 revision 256 moved these out of cb_video; the app reads
+    them through VideoTranslations::displayJoin(). cb_languages' default
+    language (English) is language_id 1.
+    """
+    return (
+        "INSERT INTO cb_videos_translations (videoid, language_id, video_title, "
+        "video_description) VALUES "
+        f"({videoid}, 1, '{sql_quote(item.title)}', '{sql_quote(item.description)}') "
+        "ON DUPLICATE KEY UPDATE video_title=VALUES(video_title), "
+        "video_description=VALUES(video_description);"
     )
 
 
@@ -1551,6 +1565,7 @@ def apply_item(
     else:
         videoid = mysql_insert_id(container, insert_sql(item, source_facts, quality))
 
+    mysql_exec(container, translation_sql(videoid, item))
     mysql_exec(container, thumbs_sql(videoid, item, source_facts))
     mysql_exec(
         container,
