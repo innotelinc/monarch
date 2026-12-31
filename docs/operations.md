@@ -2059,24 +2059,25 @@ journalctl -u monarch-livetv-dial -n 20          # what it did
 
 ### CNBC feed
 
-CNBC on channel 46 uses a live HLS feed from the News Live Chat player, set in
+CNBC on channel 46 uses the Samsung TV Plus UK live feed, set in
 `data/livetv-extra.m3u`:
-`https://cdn-ca1-na.lncoperations.ee/hls/cnbc_live/index.m3u8`. It requires a
-browser `http-user-agent` and the page as `http-referrer`; the dial generator
-carries both attributes so Jellyfin's tuner sends them.
+`https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist.m3u8`.
+It requires a browser `http-user-agent`; the dial generator carries that
+attribute so Jellyfin's tuner sends it. Jellyfin does not forward a playlist
+`http-referrer` — the News Live Chat feed gives HTTP 403 to Jellyfin's probe
+for that reason, so it is not used.
 
 The old origin (`4.30.180.36:8420`, `token=test`) began answering HTTP 403
 (`cached_negative`) after about 20-30 seconds of any playback — a single direct
 FFmpeg client was refused too, so no caching relay could keep it alive. The
-new feed carries live CNBC business programming; its ad breaks and on-screen
-clock differ from the US cable channel in some hours, and the Comcast guide
-listings stay in place on channel 46 as an approximation.
+Samsung feed carries live CNBC business programming in 1080p; its ad breaks and
+on-screen clock differ from the US cable channel in some hours, and the Comcast
+guide listings stay in place on channel 46 as an approximation.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' \
   -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' \
-  -e 'https://livenewschat.eu/cnbc-live-stream/' \
-  'https://cdn-ca1-na.lncoperations.ee/hls/cnbc_live/index.m3u8'   # 200
+  'https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist.m3u8'   # 200
 ```
 
 ### Channel monitor and automatic failover
