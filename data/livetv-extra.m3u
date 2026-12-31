@@ -21,13 +21,13 @@ http://138.121.15.230:9002/USA/index.m3u8
 #EXTINF:-1 tvg-id="USANetwork.us@East" tvg-name="USA Network HD (backup)" group-title="Entertainment",USA Network HD (backup)
 https://tvsen6.aynaott.com/usa/index.m3u8
 
-# CNBC: iptv-org no longer carries a US CNBC feed. This origin serves the live
-# 720p US channel (H.264/AAC) and needs a browser user agent; the dial keeps
-# CNBC on Comcast 46 with its guide listings. The origin allows only 30
-# requests per rolling minute per IP and answers 403 after that, which stopped
-# Jellyfin after a minute or two. scripts/cnbc-relay.py caches the playlists
-# and segments on the host and spends at most 24 upstream requests a minute;
-# Jellyfin reaches it on the Docker gateway (172.18.0.1), so the tuner uses
-# the relay URL and the relay talks to the origin.
-#EXTINF:-1 tvg-id="CNBC.us@SD" tvg-name="CNBC" group-title="News" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",CNBC
-http://172.18.0.1:8422/cnbc/index.m3u8?token=test
+# CNBC: iptv-org no longer carries a US CNBC feed. The old origin
+# (4.30.180.36:8420, token=test) started returning HTTP 403 cached_negative
+# after about 20-30 seconds of any playback, even for a single direct FFmpeg
+# client, so CNBC stopped after a minute or two. This News Live Chat HLS feed
+# carries live CNBC business programming and needs its page as the referrer
+# plus a browser user agent. The dial keeps CNBC on Comcast 46 with its guide
+# listings; as with the USA Network replacements above, the feed's ad breaks
+# and on-screen clock differ from the US cable channel in some hours.
+#EXTINF:-1 tvg-id="CNBC.us@SD" tvg-name="CNBC" group-title="News" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" http-referrer="https://livenewschat.eu/cnbc-live-stream/",CNBC
+https://cdn-ca1-na.lncoperations.ee/hls/cnbc_live/index.m3u8
