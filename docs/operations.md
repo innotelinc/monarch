@@ -268,8 +268,9 @@ row is invisible.
   conversion and keeps uploads as they are.
 - **The card's thumbnails** — the five `num_thumbs` frames the app itself would
   generate, at the five resolutions `VideoThumbs` declares, with the app's own
-  ffmpeg command and `cb_video_image`/`cb_video_thumb` rows behind them. A row
-  without them renders a broken image.
+  filters, codec and quality (one decode per frame produces the five sizes) and
+  `cb_video_image`/`cb_video_thumb` rows behind them. A row without them renders
+  a broken image.
 
 `--serve-check` is the end-to-end half, and the only check that asks the
 *application* rather than this tool's model of it: it fetches every item's watch

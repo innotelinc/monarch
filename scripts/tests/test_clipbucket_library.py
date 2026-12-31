@@ -317,6 +317,48 @@ class Thumbnails(unittest.TestCase):
         argv = cl.thumb_argv("/in/x.mp4", "/out/t.webp", 600, "original", None, None)
         self.assertNotIn("-vf", argv)
 
+    def test_batch_command_decodes_the_frame_once_for_all_missing_sizes(self):
+        outputs = [
+            ("/out/a.webp", "168x105", 168, 105),
+            ("/out/b.webp", "original", None, None),
+        ]
+        argv = cl.thumb_batch_argv("/in/x.mkv", 600, outputs)
+        self.assertEqual(argv[:5], ["ffmpeg", "-y", "-v", "error", "-ss"])
+        graph = argv[argv.index("-filter_complex") + 1]
+        self.assertIn("split=2", graph)
+        self.assertIn("pad=168:105", graph)
+        self.assertIn("null[o1]", graph)
+        self.assertIn("/out/a.webp", argv)
+        self.assertIn("/out/b.webp", argv)
+        self.assertNotIn("-vf", argv)
+
+    def test_a_single_missing_size_reuses_the_apps_single_command(self):
+        outputs = [("/out/a.webp", "168x105", 168, 105)]
+        self.assertEqual(
+            cl.thumb_batch_argv("/in/x.mp4", 600, outputs),
+            cl.thumb_argv("/in/x.mp4", "/out/a.webp", 600, "168x105", 168, 105),
+        )
+
+    def test_write_thumbs_decodes_once_per_frame_and_writes_every_size(self):
+        item = _item()
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+
+            def fake_run(argv, *_args, **_kwargs):
+                calls.append(argv)
+                for arg in argv:
+                    if arg.endswith(".webp"):
+                        with open(arg, "wb") as fh:
+                            fh.write(b"webp")
+                return mock.Mock(returncode=0, stderr="")
+
+            with mock.patch.object(cl, "run", side_effect=fake_run):
+                written = cl.write_thumbs(item, {"duration": 100}, tmp)
+            files = sorted(os.listdir(tmp))
+        self.assertEqual(written, 25)
+        self.assertEqual(len(files), 25)
+        self.assertEqual(len(calls), 5, "one decode per frame, not one per size")
+
 
 class LibraryScan(unittest.TestCase):
     def _tree(self, tmp: str) -> None:

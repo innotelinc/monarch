@@ -45,9 +45,11 @@ For every movie and TV episode it can recognise under the media root:
 * **Thumbnails** — the five the app itself would generate (`num_thumbs`), each
   at the five resolutions `VideoThumbs::$resolution_setting` declares, named by
   `VideoThumbs::getThumbName()` and inserted into `cb_video_image` /
-  `cb_video_thumb`, using the app's own ffmpeg command
-  (`FFMpeg::extractVideoThumbnail`: `-pix_fmt yuvj422p`, webp, the same
-  scale/pad filter). `cb_video.default_thumbnail` points at the first one.
+  `cb_video_thumb`, using the app's own thumbnail settings
+  (`FFMpeg::extractVideoThumbnail`: `-pix_fmt yuvj422p`, webp, quality 80, the
+  same scale/pad filter). One ffmpeg decode per frame produces every missing
+  size, with two frames decoded at once (the container has two CPUs).
+  `cb_video.default_thumbnail` points at the first one.
 * **Catalogue rows** — one `cb_video` row per item, in the state the browse
   query requires (`status='Successful'`, `active='yes'`,
   `broadcast='public'`, `subscription_email='pending'`), filed under a
@@ -102,6 +104,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 CONTAINER_DEFAULT = "clipbucket"
@@ -353,6 +356,44 @@ def thumb_argv(
             ),
         ]
     argv += ["-c:v", "libwebp", "-quality", "80", "-frames:v", "1", dest]
+    return argv
+
+
+def thumb_batch_argv(
+    source: str, at_seconds: int,
+    outputs: list[tuple[str, str, int | None, int | None]],
+) -> list[str]:
+    """One ffmpeg decode producing the missing sizes of one frame.
+
+    `outputs` is (dest, size_tag, width, height) for each file still missing.
+    The filters, codec and quality are the app's own (see `thumb_argv`); the
+    frame is split and encoded once per size instead of decoding it five times,
+    which is the slow half for a 4K HEVC source.
+    """
+    if len(outputs) == 1:
+        dest, size_tag, width, height = outputs[0]
+        return thumb_argv(source, dest, at_seconds, size_tag, width, height)
+    branches = []
+    for idx, (_dest, size_tag, width, height) in enumerate(outputs):
+        if size_tag == "original":
+            branches.append(f"[v{idx}]null[o{idx}]")
+        else:
+            ratio = f"{width}/{height}"
+            branches.append(
+                f"[v{idx}]scale='if(gt(a,{ratio}),{width},-1)':'if(gt(a,{ratio}),-1,{height})',"
+                f"pad={width}:{height}:({width}-iw)/2:({height}-ih)/2:{THUMB_BACKGROUND}[o{idx}]"
+            )
+    count = len(outputs)
+    split = f"[0:v]split={count}" + "".join(f"[v{idx}]" for idx in range(count))
+    argv = [
+        "ffmpeg", "-y", "-v", "error", "-ss", str(at_seconds), "-i", source,
+        "-filter_complex", split + ";" + ";".join(branches),
+    ]
+    for idx, (dest, _size_tag, _width, _height) in enumerate(outputs):
+        argv += [
+            "-map", f"[o{idx}]", "-an", "-pix_fmt", "yuvj422p",
+            "-c:v", "libwebp", "-quality", "80", "-frames:v", "1", dest,
+        ]
     return argv
 
 
@@ -1249,18 +1290,36 @@ def materialise_media(item: Item, source_facts: dict, videos_dir: str) -> tuple[
 def write_thumbs(item: Item, source_facts: dict, thumb_dir: str) -> int:
     """Generate the app's thumbnails for one video. Returns how many were written."""
     os.makedirs(thumb_dir, exist_ok=True)
-    written = 0
+    jobs: list[tuple[int, list[tuple[str, str, int | None, int | None]]]] = []
     for i, at in enumerate(thumb_times(source_facts["duration"]), start=1):
         num = thumb_num(i)
+        missing = []
         for size_tag, width, height in THUMB_RESOLUTIONS:
             dest = os.path.join(thumb_dir, thumb_file_name(item.file_name, num, size_tag))
-            if os.path.exists(dest):
-                continue
-            proc = run(thumb_argv(item.source, dest, at, size_tag, width, height))
-            if proc.returncode != 0 or not os.path.exists(dest):
-                raise ImportError_(f"ffmpeg could not make {dest}: {proc.stderr.strip()}")
-            written += 1
-    return written
+            if not os.path.exists(dest):
+                missing.append((dest, size_tag, width, height))
+        if missing:
+            jobs.append((at, missing))
+    if not jobs:
+        return 0
+
+    def make(job: tuple[int, list[tuple[str, str, int | None, int | None]]]) -> int:
+        at, outputs = job
+        proc = run(thumb_batch_argv(item.source, at, outputs))
+        if proc.returncode != 0:
+            raise ImportError_(
+                f"ffmpeg could not make thumbnails for {item.source} at {at}s: "
+                f"{proc.stderr.strip()}"
+            )
+        for dest, *_ in outputs:
+            if not os.path.exists(dest):
+                raise ImportError_(f"ffmpeg did not write {dest}")
+        return len(outputs)
+
+    # Two frames decode at once: the container has two CPUs and a single decode
+    # is otherwise one busy core with the other idle.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return sum(pool.map(make, jobs))
 
 
 def created_at(item: Item) -> str:
