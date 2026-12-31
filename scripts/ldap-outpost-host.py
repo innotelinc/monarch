@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import re
 import subprocess
@@ -124,6 +125,46 @@ def container_env(name: str, key: str) -> str | None:
         if env_name == key:
             return value.strip()
     return None
+
+
+def authentik_outposts(env: dict[str, str], timeout: float = 10.0) -> list[dict] | None:
+    """The outpost instances Authentik holds, or None when it cannot be read."""
+    base = setting(env, "AUTHENTIK_BASE_URL", "").rstrip("/")
+    token = setting(env, "AUTHENTIK_BOOTSTRAP_TOKEN", "")
+    if not base or not token:
+        return None
+    request = urllib.request.Request(
+        f"{base}/api/v3/outposts/instances/?page_size=100",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read()).get("results") or []
+    except (OSError, ValueError):
+        return None
+
+
+def patch_outpost_host(env: dict[str, str], outpost: dict, host_url: str,
+                       timeout: float = 10.0) -> bool:
+    """Point the Authentik outpost record at host_url; True when saved."""
+    base = setting(env, "AUTHENTIK_BASE_URL", "").rstrip("/")
+    token = setting(env, "AUTHENTIK_BOOTSTRAP_TOKEN", "")
+    uuid = outpost.get("pk")
+    if not base or not token or not uuid:
+        return False
+    config = dict(outpost.get("config") or {})
+    config["authentik_host"] = host_url
+    config["authentik_host_insecure"] = False
+    request = urllib.request.Request(
+        f"{base}/api/v3/outposts/instances/{uuid}/",
+        data=json.dumps({"config": config}).encode(),
+        method="PATCH",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= response.status < 300
+    except (OSError, ValueError):
+        return False
 
 
 def desired(env: dict[str, str], cookie_domain: str,
@@ -280,6 +321,18 @@ def main(argv: list[str] | None = None) -> int:
                     or container_env("authentik-ldap", "AUTHENTIK_HOST")
                     or f"http://{setting(env, 'AUTHENTIK_LDAP_AUTHORITY', DEFAULT_AUTHORITY)}:"
                        f"{setting(env, 'AUTHENTIK_LDAP_AUTHORITY_PORT', DEFAULT_PORT)}")
+    # The outpost follows the config Authentik serves it, not the container's
+    # AUTHENTIK_HOST environment alone. A stale outpost record can point at an
+    # unreachable LAN address while the container looks right, so judge that too.
+    outpost_record = None
+    if not args.outpost_host:
+        for record in authentik_outposts(env) or []:
+            if record.get("name") == "jellyfin-ldap":
+                outpost_record = record
+                api_host = ((record.get("config") or {}).get("authentik_host") or "").strip()
+                if api_host:
+                    outpost_auth = api_host
+                break
     outpost_host = host_from_url(outpost_auth)
     if not outpost_host:
         print("ok: the outpost's AUTHENTIK_HOST is not readable from here; not judged")
@@ -314,6 +367,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL: could not update {ENV_FILE}: {error}", file=sys.stderr)
         return 1
     print(f"drift-check: {ENV_FILE} {'updated' if changed else 'already had the right authority'}")
+    if outpost_record is not None:
+        host_url = f"https://{authority}"
+        if not patch_outpost_host(env, outpost_record, host_url):
+            print("FAIL: could not update the jellyfin-ldap outpost host in Authentik",
+                  file=sys.stderr)
+            return 1
+        print(f"drift-check: pointed the jellyfin-ldap outpost record at {host_url}")
     code, output = compose_up()
     if code != 0:
         print(f"FAIL: 'docker compose up -d --force-recreate authentik-ldap' failed:", file=sys.stderr)

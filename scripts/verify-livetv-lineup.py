@@ -7,15 +7,44 @@ number, and a programme sample from the guide for one of them.
 from __future__ import annotations
 
 import json
+import os
 import re
 import urllib.request
 from pathlib import Path
 
-ENV = Path("/usr/src/projects/complete/3-media/monarch/.env")
-key = ""
-for line in ENV.read_text().splitlines():
-    if line.startswith("JELLYFIN_API_KEY="):
-        key = line.partition("=")[2].strip().strip('"')
+ROOT = Path(__file__).resolve().parent.parent
+ENV = ROOT / ".env"
+KEY_FILE = Path("/docker/appdata/init/jellyfin-api-key.txt")
+DEFAULT_JELLYFIN = "http://127.0.0.1:8097"
+
+
+def _env() -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        text = ENV.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        values[name.strip()] = value.strip().strip("\"'")
+    return values
+
+
+_values = _env()
+key = os.environ.get("JELLYFIN_API_KEY") or _values.get("JELLYFIN_API_KEY") or ""
+if not key:
+    for path in (Path(os.environ.get("JELLYFIN_API_KEY_FILE", str(KEY_FILE))), KEY_FILE):
+        try:
+            key = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if key:
+            break
+BASE = (os.environ.get("JELLYFIN_HOST_URL") or _values.get("JELLYFIN_HOST_URL")
+        or DEFAULT_JELLYFIN).rstrip("/")
 AUTH = {
     "Authorization": f'MediaBrowser Token="{key}", Client="verify", Device="host", '
                      'DeviceId="verify", Version="1"',
@@ -23,7 +52,7 @@ AUTH = {
 
 
 def get(path: str) -> dict:
-    request = urllib.request.Request(f"http://localhost:8097{path}", headers=AUTH)
+    request = urllib.request.Request(f"{BASE}{path}", headers=AUTH)
     with urllib.request.urlopen(request, timeout=120) as response:
         return json.loads(response.read() or b"{}")
 

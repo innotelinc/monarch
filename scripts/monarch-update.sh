@@ -32,6 +32,9 @@
 #                            which is watchtower (default 900)
 #   MONARCH_QUARANTINE_DAYS  stop retrying a service that failed to settle on an
 #                            image for this long (default 7)
+#   MONARCH_PULL_TIMEOUT     seconds a single image pull may take before it is
+#                            abandoned and the running container is left alone
+#                            (default 600)
 #   ALERT_EMAIL_TO           mailbox a failed update is mailed to (sendmail)
 #   ALERT_WEBHOOK_URL        JSON webhook a failed update is POSTed to
 #   MONARCH_STATE            alert/state directory
@@ -51,6 +54,7 @@ JELLYFIN_TAG="${JELLYFIN_IMAGE_TAG:-latest}"
 HEALTH_TIMEOUT="${MONARCH_HEALTH_TIMEOUT:-900}"
 SKIP_RECENT="${MONARCH_SKIP_RECENT:-900}"
 QUARANTINE_DAYS="${MONARCH_QUARANTINE_DAYS:-7}"
+PULL_TIMEOUT="${MONARCH_PULL_TIMEOUT:-600}"
 STATE_DIR="${MONARCH_STATE:-/var/lib/innotel/monarch-update}"
 ALERT_TO="${ALERT_EMAIL_TO:-}"
 ALERT_WEBHOOK="${ALERT_WEBHOOK_URL:-}"
@@ -366,8 +370,8 @@ update_one() {  # service
         warn "$svc: no compose file carries ${repo}@${cur_digest}; not changing it"
         return 0
       fi
-      if ! docker pull "${repo}@${want_digest}" >/dev/null 2>&1; then
-        warn "$svc: could not pull ${repo}@${want_digest}"
+      if ! timeout --kill-after=10 "$PULL_TIMEOUT" docker pull "${repo}@${want_digest}" >/dev/null 2>&1; then
+        warn "$svc: could not pull ${repo}@${want_digest} within ${PULL_TIMEOUT}s"
         rollback "$c" "$svc" "$ref" "$old_id"
         FAILED+=("$svc")
         return 1
@@ -394,8 +398,8 @@ update_one() {  # service
         return 0
       fi
       if [ "$PULL" = true ]; then
-        if ! "${COMPOSE_CMD[@]}" pull --quiet "$svc" >/dev/null 2>&1; then
-          warn "$svc: pull failed; leaving the running container alone"
+        if ! timeout --kill-after=10 "$PULL_TIMEOUT" "${COMPOSE_CMD[@]}" pull --quiet "$svc" >/dev/null 2>&1; then
+          warn "$svc: pull failed or timed out after ${PULL_TIMEOUT}s; leaving the running container alone"
           FAILED+=("$svc")
           return 1
         fi

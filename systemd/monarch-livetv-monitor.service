@@ -16,10 +16,10 @@ WorkingDirectory=/opt/monarch
 EnvironmentFile=-/opt/monarch/.env
 StateDirectory=monarch
 ExecStart=/usr/bin/python3 scripts/livetv-monitor.py --once
-# Probing the whole dial plus a Jellyfin refresh can take a few minutes; the
+# Probing 1700+ feeds on a loaded host can take well past 10 minutes; the
 # script itself has a per-request timeout and clears the TaskStarted flag after
 # it, so this is a backstop, not the normal runtime.
-TimeoutStartSec=1800
+TimeoutStartSec=5400
 Nice=10
 IOSchedulingClass=idle
 

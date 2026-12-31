@@ -418,7 +418,12 @@ def main(argv: list[str] | None = None) -> int:
     entries = sum(1 for tag, _ in messages if tag == 0x64)
     done = [body for tag, body in messages if tag == 0x65]
     done_code = _result_code(done[-1]) if done else None
-    if done_code not in (0, None):
+    if done_code is None:
+        print(f"FAIL search: no search result within {args.timeout:g}s (the outpost is up but the query did not finish).", file=sys.stderr)
+        print("     fix: check the outpost's Authentik host is reachable and fast; a slow search", file=sys.stderr)
+        print("          gives every Jellyfin login an HTTP 500. See docker logs authentik-ldap.", file=sys.stderr)
+        return 3
+    if done_code != 0:
         print(f"FAIL search: result code {done_code}.", file=sys.stderr)
         if done_code == 50:
             print("     fix: the bind user needs the LDAP 'search full directory' grant for this", file=sys.stderr)

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -32,8 +33,9 @@ import urllib.request
 from pathlib import Path
 
 ENV = Path(__file__).resolve().parent.parent / ".env"
-JELLYFIN = "http://localhost:8097"
-TIMEOUT_SECONDS = 600
+KEY_FILE = Path("/docker/appdata/init/jellyfin-api-key.txt")
+DEFAULT_JELLYFIN = "http://127.0.0.1:8097"
+TIMEOUT_SECONDS = 900
 # Host path of Jellyfin's downloaded-guide cache. Override for a non-default
 # appdata layout; the container sees the same files at /config/cache/xmltv.
 XMLTV_CACHE = Path(os.environ.get("JELLYFIN_XMLTV_CACHE",
@@ -61,14 +63,45 @@ def clear_xmltv_cache(directory: Path = XMLTV_CACHE) -> int:
     return removed
 
 
-def api_key() -> str:
-    key = ""
-    for line in ENV.read_text(encoding="utf-8").splitlines():
-        if line.startswith("JELLYFIN_API_KEY="):
-            key = line.partition("=")[2].strip().strip('"')
-    if not key:
-        raise SystemExit(f"JELLYFIN_API_KEY is not set in {ENV}")
-    return key
+def load_env(path: Path = ENV) -> dict[str, str]:
+    """Read a compose-style .env, stripping comments the way Compose does."""
+    values: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = re.split(r"\s+#", value, maxsplit=1)[0]
+        values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+def setting(env: dict[str, str], key: str, default: str = "") -> str:
+    return os.environ.get(key) or env.get(key) or default
+
+
+def api_key(env: dict[str, str] | None = None) -> str:
+    values = load_env() if env is None else env
+    key = setting(values, "JELLYFIN_API_KEY").strip()
+    if key:
+        return key
+    path = Path(setting(values, "JELLYFIN_API_KEY_FILE", str(KEY_FILE)))
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        key = ""
+    if key:
+        return key
+    raise SystemExit(f"JELLYFIN_API_KEY is not set in {ENV} and {path} is unreadable")
+
+
+def base_url(env: dict[str, str] | None = None) -> str:
+    values = load_env() if env is None else env
+    return setting(values, "JELLYFIN_HOST_URL", DEFAULT_JELLYFIN).rstrip("/")
 
 
 def headers(key: str) -> dict[str, str]:
@@ -80,25 +113,28 @@ def headers(key: str) -> dict[str, str]:
     }
 
 
-def call(path: str, key: str, method: str = "GET"):
-    request = urllib.request.Request(f"{JELLYFIN}{path}", headers=headers(key), method=method)
+def call(path: str, key: str, method: str = "GET", base: str | None = None):
+    url = f"{(base or base_url()).rstrip('/')}{path}"
+    request = urllib.request.Request(url, headers=headers(key), method=method)
     with urllib.request.urlopen(request, timeout=120) as response:
         body = response.read()
     return json.loads(body) if body else None
 
 
-def guide_tasks(key: str) -> list[dict]:
+def guide_tasks(key: str, base: str | None = None) -> list[dict]:
     return [
         task
-        for task in (call("/ScheduledTasks", key) or [])
+        for task in (call("/ScheduledTasks", key, base=base) or [])
         if "guide" in f"{task.get('Key', '')}{task.get('Name', '')}".lower()
         or "livetv" in f"{task.get('Key', '')}{task.get('Name', '')}".lower()
     ]
 
 
 def main() -> int:
-    key = api_key()
-    tasks = guide_tasks(key)
+    env = load_env()
+    key = api_key(env)
+    base = base_url(env)
+    tasks = guide_tasks(key, base)
     if not tasks:
         print("no scheduled task mentions the guide — is Live TV configured?", file=sys.stderr)
         return 1
@@ -118,7 +154,7 @@ def main() -> int:
         for task in tasks:
             task_id = task.get("Id")
             try:
-                call(f"/ScheduledTasks/Running/{task_id}", key, "POST")
+                call(f"/ScheduledTasks/Running/{task_id}", key, "POST", base)
             except urllib.error.HTTPError as error:
                 print(f"could not start {task.get('Name')!r}: HTTP {error.code}", file=sys.stderr)
                 continue
@@ -129,7 +165,7 @@ def main() -> int:
     deadline = time.time() + TIMEOUT_SECONDS
     while started and time.time() < deadline:
         time.sleep(5)
-        by_id = {task.get("Id"): task for task in guide_tasks(key)}
+        by_id = {task.get("Id"): task for task in guide_tasks(key, base)}
         running = [t for t in started if (by_id.get(t.get("Id")) or {}).get("State") == "Running"]
         if not running:
             break
